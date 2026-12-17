@@ -50,7 +50,7 @@ const STARTER_CLAIMS: Record<CredentialDomain, ClaimDraft[]> = {
 
 export default function IssueCredentialPage() {
   const client = useDataClient();
-  const { actor, organization, profile } = useDemo();
+  const { actor, organization, profile, mode } = useDemo();
   const router = useRouter();
   const toast = useToast();
 
@@ -315,8 +315,9 @@ export default function IssueCredentialPage() {
 
           <div className="flex flex-col gap-3 rounded-panel border border-line-200 bg-paper-50 px-5 py-4">
             <p className="text-ui text-ink-600">
-              Signing is a real cryptographic operation in the live backend. In this preview the credential is written to the
-              mock store only.
+              {mode === 'demo'
+                ? 'Preview mode: issuing uses sample data in this browser and will not create a credential in your backend.'
+                : 'Live mode: issuing sends this credential to the configured backend.'}
             </p>
             <Button onClick={submit} disabled={busy} icon={<Stamp aria-hidden className="size-4" />}>
               {busy ? 'Signing…' : 'Sign and issue'}
