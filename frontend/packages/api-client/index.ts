@@ -1,6 +1,8 @@
 // CredLink Typed API Client Package
 // Connects frontend applications to CredLink Express REST API backend
 
+const DEFAULT_API_REQUEST_TIMEOUT_MS = 30_000;
+
 export interface ApiResponse<T = unknown> {
   success: boolean;
   message?: string;
@@ -168,6 +170,96 @@ export interface VerificationCheckResult {
   };
 }
 
+export interface ConsentRecord {
+  id: string;
+  citizenId: string;
+  citizenName?: string | null;
+  citizenEmail?: string | null;
+  requestingOrgId: string;
+  requestingOrg?: { id: string; name: string; code: string } | null;
+  credentialId?: string | null;
+  credential?: {
+    id: string;
+    title: string;
+    credentialType: string;
+    status: string;
+    claims: Record<string, unknown> | Array<{ key: string; label: string; value: string }>;
+    domain: string;
+    issuanceDate: string;
+  } | null;
+  domain?: string | null;
+  purpose: string;
+  requestedClaims: string[];
+  approvedClaims: string[];
+  status: 'PENDING' | 'APPROVED' | 'DENIED' | 'REVOKED' | 'EXPIRED';
+  grantedAt?: string | null;
+  expiresAt?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  timestamp: string;
+  eventType: string;
+  action: string;
+  domain: string;
+  outcome: 'SUCCESS' | 'FAILURE' | 'PENDING';
+  actor: string;
+  organization: string;
+  targetResourceId?: string | null;
+}
+
+export interface ShareCreated {
+  id: string;
+  token: string;
+  qrPayload: string;
+  expiresAt: string;
+  ttlSeconds: number;
+  approvedClaims: string[];
+}
+
+export interface ShareStatus {
+  id: string;
+  status: 'ACTIVE' | 'USED' | 'EXPIRED';
+  expiresAt: string;
+  usedAt: string | null;
+  outcome: 'APPROVED' | 'REJECTED' | null;
+  reason: string | null;
+  verifiedBy: { id: string; name: string } | null;
+}
+
+export interface ShareRedeemResult {
+  verified: boolean;
+  verificationResult: 'APPROVED' | 'REJECTED';
+  reason: string | null;
+  scannedBy: { id: string; name: string };
+  purpose: string;
+  credential: { id: string; title: string; credentialType: string; domain: string; issuanceDate: string };
+  sharedClaims: Record<string, unknown>;
+  cryptographicCheck: { signatureValid: boolean; algorithm: string; verifiedAt?: string } | null;
+  trustRegistryCheck: {
+    issuerDid?: string;
+    issuerName?: string;
+    isTrusted: boolean;
+    trustStatus: string;
+    accreditedFor?: string | null;
+    requiredDomain?: string;
+  } | null;
+  lifecycleCheck: {
+    status: string;
+    isRevoked?: boolean;
+    isExpired?: boolean;
+    issuanceDate?: string;
+    expirationDate?: string | null;
+  } | null;
+  verifiedAt: string;
+}
+
+export interface RefreshResponseData {
+  session: AuthSession;
+}
+
 export function sanitizeBackendUrl(url?: string | null): string {
   if (!url) return 'https://credlink-20-production.up.railway.app';
   let cleaned = url.trim().replace(/\/+$/, '');
@@ -180,11 +272,13 @@ export function sanitizeBackendUrl(url?: string | null): string {
 export class CredLinkApiClient {
   private baseUrl: string;
   private authToken: string | null = null;
+  private requestTimeoutMs: number;
 
-  constructor(baseUrl?: string) {
+  constructor(baseUrl?: string, requestTimeoutMs = DEFAULT_API_REQUEST_TIMEOUT_MS) {
+    this.requestTimeoutMs = requestTimeoutMs;
     if (baseUrl) {
       this.baseUrl = sanitizeBackendUrl(baseUrl);
-    } else if (typeof window !== 'undefined') {
+    } else if (typeof window !== 'undefined' && typeof window.location !== 'undefined') {
       const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
       if (isLocalhost) {
         // Local development: use NEXT_PUBLIC_API_URL or default to localhost:5000
@@ -255,38 +349,56 @@ export class CredLinkApiClient {
       headers['Authorization'] = `Bearer ${this.authToken}`;
     }
 
+    const controller = new AbortController();
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+
     try {
-      const response = await fetch(url, {
-        ...options,
-        headers,
+      const request = (async () => {
+        const response = await fetch(url, {
+          ...options,
+          headers,
+          signal: controller.signal,
+        });
+
+        const responseText = await response.text();
+        let jsonBody: ApiResponse<T>;
+        try {
+          jsonBody = JSON.parse(responseText);
+        } catch (jsonErr) {
+          throw new ApiClientError(
+            `Invalid JSON response received from server (${response.status} ${response.statusText}) at ${url}: ${responseText.slice(0, 120)}`,
+            response.status
+          );
+        }
+
+        if (!response.ok || jsonBody.success === false) {
+          let errorMessage = jsonBody.error || jsonBody.message || `Request failed with status ${response.status}`;
+          if (jsonBody.details && Array.isArray(jsonBody.details) && jsonBody.details.length > 0) {
+            const detailStrings = jsonBody.details.map((d: any) =>
+              d.field && d.message ? `${d.field}: ${d.message}` : (d.message || JSON.stringify(d))
+            );
+            const detailJoined = detailStrings.join(', ');
+            if (!errorMessage.includes(detailJoined)) {
+              errorMessage = `${errorMessage} (${detailJoined})`;
+            }
+          }
+          throw new ApiClientError(errorMessage, response.status, jsonBody.details);
+        }
+
+        return jsonBody;
+      })();
+
+      const timedOut = new Promise<never>((_resolve, reject) => {
+        timeout = setTimeout(() => {
+          controller.abort();
+          reject(new ApiClientError(
+            `The backend did not respond within ${Math.ceil(this.requestTimeoutMs / 1000)} seconds. Check that your phone can open the backend health URL and that EXPO_PUBLIC_API_URL is correct.`,
+            504
+          ));
+        }, this.requestTimeoutMs);
       });
 
-      const responseText = await response.text();
-      let jsonBody: ApiResponse<T>;
-      try {
-        jsonBody = JSON.parse(responseText);
-      } catch (jsonErr) {
-        throw new ApiClientError(
-          `Invalid JSON response received from server (${response.status} ${response.statusText}) at ${url}: ${responseText.slice(0, 120)}`,
-          response.status
-        );
-      }
-
-      if (!response.ok || jsonBody.success === false) {
-        let errorMessage = jsonBody.error || jsonBody.message || `Request failed with status ${response.status}`;
-        if (jsonBody.details && Array.isArray(jsonBody.details) && jsonBody.details.length > 0) {
-          const detailStrings = jsonBody.details.map((d: any) =>
-            d.field && d.message ? `${d.field}: ${d.message}` : (d.message || JSON.stringify(d))
-          );
-          const detailJoined = detailStrings.join(', ');
-          if (!errorMessage.includes(detailJoined)) {
-            errorMessage = `${errorMessage} (${detailJoined})`;
-          }
-        }
-        throw new ApiClientError(errorMessage, response.status, jsonBody.details);
-      }
-
-      return jsonBody;
+      return await Promise.race([request, timedOut]);
     } catch (err: unknown) {
       if (err instanceof ApiClientError) {
         throw err;
@@ -295,9 +407,11 @@ export class CredLinkApiClient {
         if (err.name === 'AbortError') {
           throw new ApiClientError('Request aborted by client', 499);
         }
-        throw new ApiClientError(`Network connection error: ${err.message}`, 503);
+        throw new ApiClientError(`Network connection error: ${err.message} (${url})`, 503);
       }
       throw new ApiClientError('An unknown network error occurred', 500);
+    } finally {
+      if (timeout) clearTimeout(timeout);
     }
   }
 
@@ -366,6 +480,72 @@ export class CredLinkApiClient {
     } finally {
       this.setToken(null);
     }
+  }
+
+  /**
+   * POST /api/auth/refresh - Exchange a refresh token for a new access token.
+   * Used by the mobile app so users stay signed in past the 1-hour token life.
+   */
+  public async refreshSession(refreshToken: string): Promise<ApiResponse<RefreshResponseData>> {
+    const response = await this.request<RefreshResponseData>('/api/auth/refresh', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken }),
+    });
+    if (response.data?.session?.access_token) {
+      this.setToken(response.data.session.access_token);
+    }
+    return response;
+  }
+
+  /**
+   * POST /api/shares - Citizen creates a short-lived, single-use QR code for one credential.
+   */
+  public async createShare(credentialId: string, approvedClaims: string[]): Promise<ApiResponse<ShareCreated>> {
+    return this.request<ShareCreated>('/api/shares', {
+      method: 'POST',
+      body: JSON.stringify({ credentialId, approvedClaims }),
+    });
+  }
+
+  /**
+   * GET /api/shares/:id - Has my QR code been scanned yet?
+   */
+  public async getShareStatus(id: string): Promise<ApiResponse<ShareStatus>> {
+    return this.request<ShareStatus>(`/api/shares/${encodeURIComponent(id)}`, { method: 'GET' });
+  }
+
+  /**
+   * POST /api/shares/redeem - Verifier scans a QR code; returns the verification result.
+   */
+  public async redeemShare(token: string): Promise<ApiResponse<ShareRedeemResult>> {
+    return this.request<ShareRedeemResult>('/api/shares/redeem', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    });
+  }
+
+  /**
+   * POST /api/push-tokens - Register this device for push notifications.
+   */
+  public async registerPushToken(input: {
+    token: string;
+    platform: 'ios' | 'android';
+    deviceName?: string;
+  }): Promise<ApiResponse<{ registered: boolean }>> {
+    return this.request<{ registered: boolean }>('/api/push-tokens', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  /**
+   * DELETE /api/push-tokens - Stop push notifications for this device (call on logout).
+   */
+  public async unregisterPushToken(token: string): Promise<ApiResponse<{ unregistered: boolean }>> {
+    return this.request<{ unregistered: boolean }>('/api/push-tokens', {
+      method: 'DELETE',
+      body: JSON.stringify({ token }),
+    });
   }
 
   /**
@@ -496,6 +676,13 @@ export class CredLinkApiClient {
   }
 
   /**
+   * GET /api/consents/:id - Fetch one consent record (citizen must own it).
+   */
+  public async getConsent(id: string): Promise<ApiResponse<ConsentRecord>> {
+    return this.request<ConsentRecord>(`/api/consents/${encodeURIComponent(id)}`, { method: 'GET' });
+  }
+
+  /**
    * POST /api/consents/batch-request - Dispatch document verification requests to multiple citizens via Gmail-style email chip selection
    */
   public async batchRequestConsent(payload: {
@@ -588,11 +775,12 @@ export class CredLinkApiClient {
   public async respondConsent(
     id: string,
     action: 'APPROVE' | 'DENY',
-    approvedClaims?: string[]
+    approvedClaims?: string[],
+    expiresAt?: string
   ): Promise<ApiResponse<unknown>> {
     return this.request<unknown>(`/api/consents/${id}/respond`, {
       method: 'POST',
-      body: JSON.stringify({ action, approvedClaims }),
+      body: JSON.stringify({ action, approvedClaims, ...(expiresAt ? { expiresAt } : {}) }),
     });
   }
 
