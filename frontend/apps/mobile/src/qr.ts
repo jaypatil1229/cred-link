@@ -1,7 +1,7 @@
-/** The QR shown by a citizen holds credlink://verify/<one-time secret>. Anything else is not ours. */
-export const QR_PREFIX = 'credlink://verify/';
+/** Requester QR codes contain only the targeted consent request UUID. */
+export const REQUEST_QR_PREFIX = 'credlink://request/';
 
-export function parseToken(data: string): string | null {
-  const m = data.trim().match(/^credlink:\/\/verify\/([A-Za-z0-9_-]{20,64})$/);
-  return m ? m[1] : null;
+export function parseRequestId(data: string): string | null {
+  const match = data.trim().match(/^credlink:\/\/request\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
+  return match ? match[1] : null;
 }

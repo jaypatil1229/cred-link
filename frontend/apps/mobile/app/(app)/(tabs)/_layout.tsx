@@ -32,7 +32,7 @@ export default function TabsLayout() {
         options={{ title: 'Requests', href: staff ? null : undefined, tabBarBadge: pending > 0 ? pending : undefined, tabBarIcon: icon(Inbox) }}
       />
       <Tabs.Screen name="credentials" options={{ title: 'Credentials', href: staff ? null : undefined, tabBarIcon: icon(BadgeCheck) }} />
-      <Tabs.Screen name="scan" options={{ title: 'Verify', href: staff ? undefined : null, tabBarIcon: icon(ScanLine) }} />
+      <Tabs.Screen name="scan" options={{ title: 'Scan request', href: staff ? null : undefined, tabBarIcon: icon(ScanLine) }} />
       <Tabs.Screen name="settings" options={{ title: 'Account', tabBarIcon: icon(UserRound) }} />
     </Tabs>
   );

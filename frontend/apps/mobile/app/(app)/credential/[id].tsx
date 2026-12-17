@@ -1,6 +1,6 @@
 import type { ConsentRecord } from '@credlink/api-client';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Ban, QrCode } from 'lucide-react-native';
+import { Ban } from 'lucide-react-native';
 import React, { useMemo } from 'react';
 import { View } from 'react-native';
 import { api, call } from '../../../src/api';
@@ -76,7 +76,6 @@ export default function CredentialDetail() {
 
   const award = record.title;
   const field = record.credentialType;
-  const canShare = record.status === 'VALID';
 
   return (
     <Screen edges={[]}>
@@ -98,9 +97,6 @@ export default function CredentialDetail() {
           {record.revocationReason ?? 'No reason was recorded.'}
         </Banner>
       ) : null}
-
-      <Button label="Share by QR code" icon={<QrCode size={18} color={colors.white} />} onPress={() => router.push(`/share/${record.id}`)} disabled={!canShare} />
-      {!canShare ? <T v="micro" color={colors.ink500} style={{ textAlign: 'center' }}>Only active credentials can be shared.</T> : null}
 
       <Panel>
         <PanelHeader title="Claims on this credential" description={`${entries.length} claim${entries.length === 1 ? '' : 's'} signed by the issuer. A verifier only ever sees the claims you approve.`} />

@@ -18,8 +18,6 @@ export default function AppLayout() {
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="request/[id]" options={{ ...header, title: 'Request' }} />
       <Stack.Screen name="credential/[id]" options={{ ...header, title: 'Credential' }} />
-      <Stack.Screen name="share/[id]" options={{ ...header, title: 'Share by QR code' }} />
-      <Stack.Screen name="verify/[token]" options={{ headerShown: false }} />
       <Stack.Screen name="activity" options={{ ...header, title: 'Activity' }} />
     </Stack>
   );

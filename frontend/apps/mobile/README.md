@@ -21,7 +21,7 @@ This one file replaces the two documents you were given earlier. Nothing was rem
 
 ## Part 0: What changed in this round
 
-- **QR code sharing and scanning is built**, both sides: backend, citizen screen, verifier screen.
+- **Consent request QR flow:** requester displays a QR for one pending request; the named citizen scans it in the app and explicitly approves or declines.
 - **The app's look was rebuilt** to match your web portal's design ("The Trustline"): same colours, fonts, credential card, claim toggles, status wording and verification checklist.
 - **Screen-lock fallback is confirmed and made visible** in the UI (Part 1, question 1).
 - **Approvals now have an expiry choice** (7 days, 30 days, 90 days, 1 year), like the web portal.
@@ -149,71 +149,59 @@ Two honest caveats:
 
 ---
 
-## Part 3: The QR feature
+## Part 3: Request QR flow
 
 ### What it does, in one story
 
-1. Riya opens her degree, taps **Share by QR code**, chooses which fields to show (say Name and Degree, not CGPA), and confirms with her fingerprint or screen lock.
-2. A QR appears with a five-minute countdown.
-3. The bank officer opens the **Verify** tab and scans it.
-4. In about a second the officer sees **Verified** or **Rejected**, the fields Riya chose, and the checks that ran.
-5. Riya sees "Verified by Fresh Bank" on her phone and gets a notification. The event is on her activity log.
+1. An organization creates a consent request for one citizen in the portal.
+2. The requester opens that request and displays its QR.
+3. The citizen opens **Scan request** in CredLink and scans the QR.
+4. The app loads the matching request. The citizen reviews the organization, purpose, credential and requested claims, then approves selected claims or declines.
+5. Scanning alone never shares data; the requester sees the decision in the portal.
 
 ### How it works inside
 
 ```text
-CITIZEN PHONE                    BACKEND                         VERIFIER PHONE
- choose fields + fingerprint
- POST /api/shares  ----------->  make random secret (24 bytes)
-                                 store only its SHA-256 hash
-                                 expires in 5 minutes
- <--- QR = credlink://verify/<secret>
- show QR on screen  ........................................... scan
-                                                                POST /api/shares/redeem {secret}
-                                 1. caller must be an ACTIVE ADMIN/VERIFIER
-                                    of an APPROVED organization
-                                 2. claim the secret atomically
-                                    (only one scan can ever win)
-                                 3. create a consent for THIS org,
-                                    ONLY the chosen fields, 5 minutes
-                                 4. run the normal verification pipeline:
-                                    signature -> issuer trust -> domain
-                                    accreditation -> revoked/expired -> consent
-                                 5. audit log + push to the citizen
-                                                          <----- verdict + chosen fields + checks
- poll GET /api/shares/:id  --->  "used by Fresh Bank: verified"
+REQUESTER PORTAL                 BACKEND                         CITIZEN PHONE
+ create request for citizen
+ POST /api/consents/request ---> store pending consent
+ open request details       <--- requester reads own request
+ show QR = credlink://request/<consent-id> --------------------> scan in CredLink
+                                                                parse request ID
+                                      GET /api/consents/:id <--- authenticated request
+                                verify citizen owns request
+                                      request + claim choices ---> review
+                                POST /api/consents/:id/respond <--- approve or decline
+ show updated decision      <--- consent status + audit event
 ```
 
 ### Why it is built this way (the security reasoning)
 
 | Risk | How it is handled |
 |---|---|
-| Someone photographs the QR | It stops working after **five minutes** and after **one scan** |
-| The QR is guessed | It holds a 24-byte random secret. Only a **hash** is stored |
-| The QR contains the credential ID | It does **not**. The old static `qr_payload` is not used at all |
-| A verifier sees more than the citizen agreed to | The scan creates a consent limited to the **chosen fields**. The existing pipeline filters the result by that consent |
-| Two scanners race for one QR | The "claim" is a single conditional database update. Only one succeeds |
-| An unapproved or wrong-role organization scans | Rejected (403). Needs an active **ADMIN** or **VERIFIER** member of an **approved** organization |
-| Verification fails | The consent is closed immediately so nothing usable is left behind |
-| The citizen does not know it was used | They get a push notification and an activity-log entry |
-| Showing a QR on an unlocked phone | Creating a QR asks for fingerprint or screen lock first |
+| Another citizen scans the QR | The request API checks the authenticated user against the request's citizen ID; other citizens cannot open or decide it |
+| Someone photographs the QR | The QR contains only the consent UUID, not a bearer token or private claims. The request remains subject to the backend's ownership check and consent status |
+| The QR is scanned | Scanning only opens the request. The citizen must explicitly approve selected claims or decline |
+| The requester tries to approve for the citizen | Only the targeted citizen can respond through the normal consent endpoint |
+| Request is already decided | The request detail screen shows its current status; it cannot be approved as a pending request again |
 
-Reusing the platform's own verification pipeline means a QR result is judged exactly like any other verification on the platform.
+This is a one-request-to-one-citizen QR flow. It is not a reusable link for multiple citizens. Reusable request links need a separate request-template/token design and are deferred.
 
 ### The new pieces
 
-- **Backend**: `migrations/004_share_tokens.sql`, `validators/share.validator.ts`, `services/share.service.ts` (plus `share.helpers.ts`), `controllers/share.controller.ts`, `routes/share.routes.ts`, mounted at `/api/shares`.
-- **Shared client**: `createShare`, `getShareStatus`, `redeemShare` in `packages/api-client`.
-- **Citizen app**: `app/(app)/share/[id].tsx` (choose fields → QR → result).
-- **Verifier app**: `app/(app)/(tabs)/scan.tsx` (camera) and `src/components/ScanResult.tsx` (verdict, fields, checks). `app/(app)/verify/[token].tsx` handles a scan from the phone's own camera app.
-- **Who sees which tabs**: citizens get Overview, Requests, Credentials, Account. Staff of an organization get Overview, **Verify**, Account.
+- **Requester QR**: `frontend-v2/app/(portal)/portal/verification/[id]/page.tsx` renders a QR for the requester's live pending consent.
+- **Citizen scanner**: `app/(app)/(tabs)/scan.tsx` parses `credlink://request/<consent-id>` and opens the request detail route.
+- **Citizen decision**: `app/(app)/request/[id].tsx` uses the existing authenticated consent API and approval controls.
+- **Backend authorization**: `consent.service.ts` restricts request details to the targeted citizen, requester organization members and network administrators; the QR itself grants no access.
+- **Legacy direct-share backend**: the share-token endpoints remain in the backend, but the mobile app no longer offers the citizen-display/staff-scan QR screens.
+- **Who sees which tabs**: citizens get Overview, Requests, Credentials, Scan request, Account. Organization staff get Overview and Account in the app; request management remains in the portal.
 
 ### Important limits
 
 1. **The old endpoint still leaks.** `POST /api/verification/verify-credential` still returns every claim when no `consentId` is sent, and any logged-in user can call it with a credential ID. The QR feature does **not** use it, but it is still a hole. The fix is small: require a consent unless the caller is the holder or the issuer. I did not change it because your web portal may rely on it.
 2. **One signing key** (from the earlier findings): a verifier scanning a non-education credential probably gets "issuer not accredited for this domain". For your first test, use an **education** credential issued by NIT.
-3. **Scanning with the phone's own camera** works only if the CredLink app is installed and the verifier is signed in. If they are signed out, they are taken to sign-in and the link is lost.
-4. A QR proves what the **citizen chose to show now**. It does not prove the person holding the phone is the person named. The verifier must still match the name against a photo ID. That is a business-process point, not a code one.
+3. The requester QR is a `credlink://` deep link. In Expo Go, scan it using CredLink's **Scan request** tab. A built app can also register the scheme with the phone OS.
+4. A QR does not prove the identity of the person holding the phone. The requester still needs to follow its normal identity-check process.
 
 ---
 
@@ -432,7 +420,7 @@ Folders in brackets like `(auth)` are **groups**: they organise files but don't 
 8. `app/(app)/(tabs)/requests.tsx`: a list screen (load → show).
 9. `app/(app)/request/[id].tsx`: the most important screen (select fields, fingerprint, approve).
 10. `src/biometric.ts` and `src/useConfirmedAction.ts`: how fingerprint and screen lock work.
-11. `app/(app)/share/[id].tsx` and `app/(app)/(tabs)/scan.tsx`: the QR flow.
+11. `app/(app)/(tabs)/scan.tsx`, `src/qr.ts`, and `app/(app)/request/[id].tsx`: citizen request QR scan and decision flow.
 12. `src/push.ts`: notifications.
 
 ### Where beginners get stuck (and the fix)
@@ -467,7 +455,7 @@ You need:
 
 | Step | Expected |
 |---|---|
-| Citizen: Credentials → open the degree → **Share by QR code** | Field list with checkboxes |
+| Citizen: **Scan request** → point the camera at the requester's QR | Opens the targeted request; no claims are shared by scanning alone |
 | Clear one field, tap **Show QR code**, confirm fingerprint or screen lock | QR with a 5:00 countdown |
 | Verifier: **Verify** tab → allow camera → scan | "Checking the record…", then **Verified** |
 | | Shared fields shown are exactly the ones selected. Four checks show Passed |

@@ -1,6 +1,6 @@
 import type { AuditLogRecord, ConsentRecord, CredentialRecord } from '@credlink/api-client';
 import { router } from 'expo-router';
-import { BadgeCheck, Inbox, ScanLine, ShieldCheck, Stamp } from 'lucide-react-native';
+import { BadgeCheck, Inbox, ShieldCheck, Stamp } from 'lucide-react-native';
 import React from 'react';
 import { View } from 'react-native';
 import { api, call } from '../../../src/api';
@@ -144,14 +144,13 @@ function InstitutionOverview() {
       <PageHeader
         eyebrow={user?.organizationDomain ? <DomainMark domain={user.organizationDomain} /> : undefined}
         title={user?.organizationName ?? 'Organization workspace'}
-        description="Scan a person's CredLink QR code to verify the record they choose to show you. Issuing records and managing requests are done on the web portal."
+        description="Create consent requests in the web portal. Citizens scan your request QR in CredLink, review the claims, and decide what to share."
         meta={
           <>
             <StatusBadge tone={approved ? 'positive' : 'warning'} label={approved ? 'Approved' : 'Awaiting network approval'} />
             {user?.organizationCode ? <T v="mono" color={colors.ink600}>{user.organizationCode}</T> : null}
           </>
         }
-        actions={<Button label="Scan a QR code" icon={<ScanLine size={18} color={colors.white} />} onPress={() => router.push('/scan')} disabled={!approved} />}
       />
 
       {!approved ? (

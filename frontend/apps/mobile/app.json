@@ -39,7 +39,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "CredLink uses the camera to scan a person's CredLink QR code so you can verify their record.",
+          "cameraPermission": "CredLink uses the camera to scan an organization's request QR so you can review and decide what to share.",
           "recordAudioAndroid": false
         }
       ],
