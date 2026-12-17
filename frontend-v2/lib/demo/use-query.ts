@@ -1,10 +1,25 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { TransportError } from '@/lib/data';
 import type { AsyncState } from '@/lib/demo/use-async';
 import type { ApiResponse } from '@/lib/types';
+
+const inFlightQueries = new Map<string, Promise<unknown>>();
+
+function dedupeRequest<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const existing = inFlightQueries.get(key);
+  if (existing) return existing as Promise<T>;
+
+  const request = Promise.resolve().then(run);
+  inFlightQueries.set(key, request);
+  const clear = () => {
+    if (inFlightQueries.get(key) === request) inFlightQueries.delete(key);
+  };
+  void request.then(clear, clear);
+  return request;
+}
 
 /**
  * The same contract as `useAsync`, but re-runs when the serialised dependency list
@@ -12,6 +27,7 @@ import type { ApiResponse } from '@/lib/types';
  * always a real query against the scoped data client rather than a client-side guess.
  */
 export function useQuery<T>(run: () => Promise<ApiResponse<T>>, deps: readonly unknown[]) {
+  const instanceId = useId();
   const [state, setState] = useState<AsyncState<T>>({ status: 'loading' });
   const [nonce, setNonce] = useState(0);
   const runRef = useRef(run);
@@ -21,8 +37,7 @@ export function useQuery<T>(run: () => Promise<ApiResponse<T>>, deps: readonly u
   useEffect(() => {
     let active = true;
     setState({ status: 'loading' });
-    runRef
-      .current()
+    dedupeRequest(`${instanceId}:${key}:${nonce}`, () => runRef.current())
       .then((response) => {
         if (!active) return;
         if (response.success && response.data !== undefined) {
@@ -52,7 +67,7 @@ export function useQuery<T>(run: () => Promise<ApiResponse<T>>, deps: readonly u
     };
     // `key` captures every dependency that should trigger a refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, nonce]);
+  }, [instanceId, key, nonce]);
 
   const reload = useCallback(() => setNonce((value) => value + 1), []);
   return { state, reload };

@@ -80,6 +80,11 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
   const isCitizen = actor?.role === 'CITIZEN';
   const isRequester = Boolean((actor?.organizationId ?? organization?.id) && (actor?.organizationId ?? organization?.id) === consent.requestingOrgId);
   const isAdmin = actor?.role === 'ADMIN';
+  // getConsent() is already access-controlled by the backend to the citizen,
+  // an active member of the requesting organization, or a network admin.
+  // Use that authorization boundary here instead of comparing organization IDs
+  // that can differ between the user's selected context and consent payload.
+  const canShowRequestQr = mode === 'live' && consent.status === 'PENDING' && Boolean(actor && !isCitizen);
   const canDecide = (isCitizen && consent.citizenId === actor?.userId) || isAdmin;
   const canVerify = (isRequester || isAdmin) && consent.status === 'APPROVED' && Boolean(consent.credentialId);
 
@@ -230,7 +235,7 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
         }
       />
 
-      {mode === 'live' && consent.status === 'PENDING' && isRequester ? (
+      {canShowRequestQr ? (
         <>
           <NoticeRow tone="warning">
             This request is waiting on the citizen. No claim from the linked record can be read until a decision is recorded.
