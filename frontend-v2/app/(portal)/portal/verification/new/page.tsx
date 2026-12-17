@@ -59,7 +59,7 @@ export default function NewRequestPage() {
   const effectiveCredentialId = mode === 'known' ? credentialId : manualCredentialId.trim();
   const effectiveClaims = mode === 'known' ? Array.from(selectedClaims) : manualClaimList;
   const expiresAt = () =>
-    new Date((sessionMode === 'demo' ? DEMO_NOW.getTime() : Date.now()) + Number(expiryDays) * 24 * 60 * 60 * 1000).toISOString();
+    new Date(Date.now() + Number(expiryDays) * 24 * 60 * 60 * 1000).toISOString();
   const invalid = !effectiveCitizenId || !effectiveCredentialId || effectiveClaims.length === 0 || purpose.trim().length < 12;
 
   if (!canRequest) {

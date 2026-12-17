@@ -82,11 +82,15 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
   const isAdmin = actor?.role === 'ADMIN';
   // getConsent() is already access-controlled by the backend to the citizen,
   // an active member of the requesting organization, or a network admin.
-  // Use that authorization boundary here instead of comparing organization IDs
-  // that can differ between the user's selected context and consent payload.
-  const canShowRequestQr = mode === 'live' && consent.status === 'PENDING' && Boolean(actor && !isCitizen);
+  // Allow any authorized non-subject requester (including org members whose
+  // base profile role is CITIZEN) to display the request QR.
+  const canShowRequestQr =
+    mode === 'live' &&
+    consent.status === 'PENDING' &&
+    Boolean(actor && (isRequester || isAdmin || !isCitizen) && actor.userId !== consent.citizenId);
   const canDecide = (isCitizen && consent.citizenId === actor?.userId) || isAdmin;
   const canVerify = (isRequester || isAdmin) && consent.status === 'APPROVED' && Boolean(consent.credentialId);
+  const canReadClaimValues = consent.status === 'APPROVED' || Boolean(consent.consumedAt) || canDecide;
 
   const [selected, setSelected] = useState<Set<string>>(new Set(consent.requestedClaims));
   const [expiryDays, setExpiryDays] = useState('30');
@@ -100,9 +104,13 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
   }, [consent.id, consent.requestedClaims]);
 
   const claimEntriesForRecord = useMemo(() => {
-    if (credential) return claimEntries(credential.claims);
-    return consent.requestedClaims.map((key) => ({ key, label: claimLabel(key), value: 'Hidden until approval' }));
-  }, [credential, consent.requestedClaims]);
+    if (credential && canReadClaimValues) return claimEntries(credential.claims);
+    return consent.requestedClaims.map((key) => ({
+      key,
+      label: claimLabel(key),
+      value: consent.status === 'PENDING' ? 'Hidden until approval' : 'Not shared',
+    }));
+  }, [credential, canReadClaimValues, consent.requestedClaims, consent.status]);
 
   const valueByKey = useMemo(() => new Map(claimEntriesForRecord.map((entry) => [entry.key, entry.value])), [claimEntriesForRecord]);
 
@@ -147,7 +155,7 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
       approvedClaims,
       expiresAt:
         action === 'APPROVE'
-          ? new Date((mode === 'demo' ? DEMO_NOW.getTime() : Date.now()) + Number(expiryDays) * 24 * 60 * 60 * 1000).toISOString()
+          ? new Date(Date.now() + Number(expiryDays) * 24 * 60 * 60 * 1000).toISOString()
           : undefined,
     });
     setBusy(false);
@@ -290,10 +298,19 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
                 ))}
               </ul>
             ) : (
-              <ClaimsTable
-                claims={Object.fromEntries(claimEntriesForRecord.map((entry) => [entry.key, valueByKey.get(entry.key) ?? '' ]))}
-                selected={new Set(consent.approvedClaims.length > 0 ? consent.approvedClaims : consent.requestedClaims)}
-              />
+              (() => {
+                const visibleKeys =
+                  consent.status === 'APPROVED' || consent.approvedClaims.length > 0
+                    ? consent.approvedClaims
+                    : consent.requestedClaims;
+                const visibleKeySet = new Set(visibleKeys);
+                const visibleClaims = Object.fromEntries(
+                  claimEntriesForRecord
+                    .filter((entry) => visibleKeySet.has(entry.key))
+                    .map((entry) => [entry.key, valueByKey.get(entry.key) ?? '']),
+                );
+                return <ClaimsTable claims={visibleClaims} selected={visibleKeySet} />;
+              })()
             )}
           </Panel>
 

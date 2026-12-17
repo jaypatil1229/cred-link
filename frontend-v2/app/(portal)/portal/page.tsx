@@ -18,7 +18,7 @@ import { BlockedPanel, LinkArrow, LoadingBlock, PageBody, StatRow, StatTile } fr
 import { StatusBadge } from '@/components/ui/badge';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { DomainMark } from '@/components/ui/domain';
-import { Panel, PanelHeader, PageHeader } from '@/components/ui/surface';
+import { Panel, PanelHeader, PageHeader, Skeleton } from '@/components/ui/surface';
 import { DEMO_NOW } from '@/lib/data';
 import { useDemo, useDataClient } from '@/lib/demo/demo-provider';
 import { useQuery } from '@/lib/demo/use-query';
@@ -50,6 +50,8 @@ function CitizenOverview() {
   const credentials = useQuery(() => client.listCredentials({ limit: 50 }), ['citizen-credentials']);
   const consents = useQuery(() => client.listConsents({ limit: 50 }), ['citizen-consents']);
 
+  const credentialsReady = credentials.state.status === 'ready';
+  const consentsReady = consents.state.status === 'ready';
   const credentialItems = credentials.state.status === 'ready' ? credentials.state.data.items : [];
   const consentItems = consents.state.status === 'ready' ? consents.state.data.items : [];
   const pending = consentItems.filter((item) => item.status === 'PENDING');
@@ -77,17 +79,17 @@ function CitizenOverview() {
       />
 
       <StatRow>
-        <StatTile label="Records held" value={credentialItems.length} hint="Across all institutions" icon={<BadgeCheck aria-hidden className="size-4" />} />
+        <StatTile label="Records held" value={credentialsReady ? credentialItems.length : <Skeleton className="h-7 w-12" />} hint="Across all institutions" icon={<BadgeCheck aria-hidden className="size-4" />} />
         <StatTile
           label="Awaiting you"
-          value={pending.length}
+          value={consentsReady ? pending.length : <Skeleton className="h-7 w-12" />}
           tone={pending.length > 0 ? 'warning' : 'neutral'}
-          hint={pending.length > 0 ? 'Requests need a decision' : 'Nothing pending'}
+          hint={consentsReady ? (pending.length > 0 ? 'Requests need a decision' : 'Nothing pending') : 'Loading…'}
           href="/portal/verification"
           icon={<Inbox aria-hidden className="size-4" />}
         />
-        <StatTile label="Active approvals" value={approved.length} hint="Sharing currently allowed" tone="positive" icon={<ShieldCheck aria-hidden className="size-4" />} />
-        <StatTile label="Shares used" value={consumed.length} hint="Already verified once" icon={<Stamp aria-hidden className="size-4" />} />
+        <StatTile label="Active approvals" value={consentsReady ? approved.length : <Skeleton className="h-7 w-12" />} hint="Sharing currently allowed" tone="positive" icon={<ShieldCheck aria-hidden className="size-4" />} />
+        <StatTile label="Shares used" value={consentsReady ? consumed.length : <Skeleton className="h-7 w-12" />} hint="Already verified once" icon={<Stamp aria-hidden className="size-4" />} />
       </StatRow>
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
@@ -188,6 +190,8 @@ function InstitutionOverview() {
   const consents = useQuery(() => client.listConsents({ limit: 100 }), ['org-consents']);
   const audit = useQuery(() => client.listAuditLogs({ limit: 6 }), ['org-audit']);
 
+  const credentialsReady = credentials.state.status === 'ready';
+  const consentsReady = consents.state.status === 'ready';
   const credentialItems = credentials.state.status === 'ready' ? credentials.state.data.items : [];
   const consentItems = consents.state.status === 'ready' ? consents.state.data.items : [];
   const issued = credentialItems.filter((item) => item.issuerOrgId === organization?.id);
@@ -242,14 +246,14 @@ function InstitutionOverview() {
       ) : null}
 
       <StatRow>
-        <StatTile label="Issued by you" value={issued.length} hint="All time" icon={<Stamp aria-hidden className="size-4" />} />
-        <StatTile label="Valid" value={valid.length} hint="Usable today" tone="positive" />
-        <StatTile label="Revoked" value={revoked.length} tone={revoked.length > 0 ? 'danger' : 'neutral'} hint="Rejected in verification" />
+        <StatTile label="Issued by you" value={credentialsReady ? issued.length : <Skeleton className="h-7 w-12" />} hint="All time" icon={<Stamp aria-hidden className="size-4" />} />
+        <StatTile label="Valid" value={credentialsReady ? valid.length : <Skeleton className="h-7 w-12" />} hint="Usable today" tone="positive" />
+        <StatTile label="Revoked" value={credentialsReady ? revoked.length : <Skeleton className="h-7 w-12" />} tone={revoked.length > 0 ? 'danger' : 'neutral'} hint="Rejected in verification" />
         <StatTile
           label="Awaiting citizen"
-          value={pending.length}
+          value={consentsReady ? pending.length : <Skeleton className="h-7 w-12" />}
           tone={pending.length > 0 ? 'warning' : 'neutral'}
-          hint={`${approved.length} approved and ready`}
+          hint={consentsReady ? `${approved.length} approved and ready` : 'Loading…'}
           href="/portal/verification"
         />
       </StatRow>
@@ -339,6 +343,9 @@ function AdminOverview() {
   const credentials = useQuery(() => client.listCredentials({ limit: 100 }), ['admin-creds']);
   const audit = useQuery(() => client.listAuditLogs({ limit: 6 }), ['admin-audit']);
 
+  const orgsReady = organizations.state.status === 'ready';
+  const trustReady = trust.state.status === 'ready';
+  const credsReady = credentials.state.status === 'ready';
   const orgItems = organizations.state.status === 'ready' ? organizations.state.data.items : [];
   const trustItems = trust.state.status === 'ready' ? trust.state.data.items : [];
   const credentialItems = credentials.state.status === 'ready' ? credentials.state.data.items : [];
@@ -364,10 +371,10 @@ function AdminOverview() {
       />
 
       <StatRow>
-        <StatTile label="Organizations" value={orgItems.length} hint={`${orgItems.filter((o) => o.verificationStatus === 'APPROVED').length} approved`} icon={<Building2 aria-hidden className="size-4" />} />
-        <StatTile label="Pending approval" value={pendingOrgs.length} tone={pendingOrgs.length > 0 ? 'warning' : 'neutral'} hint="Waiting for a network decision" href="/portal/organizations" icon={<Users aria-hidden className="size-4" />} />
-        <StatTile label="Trust exceptions" value={exceptions.length} tone={exceptions.length > 0 ? 'danger' : 'neutral'} hint="Suspended or revoked issuers" href="/portal/trust-registry" icon={<ShieldAlert aria-hidden className="size-4" />} />
-        <StatTile label="Credentials" value={credentialItems.length} hint={`${credentialItems.filter((c) => c.status === 'VALID').length} valid`} href="/portal/credentials" />
+        <StatTile label="Organizations" value={orgsReady ? orgItems.length : <Skeleton className="h-7 w-12" />} hint={orgsReady ? `${orgItems.filter((o) => o.verificationStatus === 'APPROVED').length} approved` : 'Loading…'} icon={<Building2 aria-hidden className="size-4" />} />
+        <StatTile label="Pending approval" value={orgsReady ? pendingOrgs.length : <Skeleton className="h-7 w-12" />} tone={pendingOrgs.length > 0 ? 'warning' : 'neutral'} hint="Waiting for a network decision" href="/portal/organizations" icon={<Users aria-hidden className="size-4" />} />
+        <StatTile label="Trust exceptions" value={trustReady ? exceptions.length : <Skeleton className="h-7 w-12" />} tone={exceptions.length > 0 ? 'danger' : 'neutral'} hint="Suspended or revoked issuers" href="/portal/trust-registry" icon={<ShieldAlert aria-hidden className="size-4" />} />
+        <StatTile label="Credentials" value={credsReady ? credentialItems.length : <Skeleton className="h-7 w-12" />} hint={credsReady ? `${credentialItems.filter((c) => c.status === 'VALID').length} valid` : 'Loading…'} href="/portal/credentials" />
       </StatRow>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

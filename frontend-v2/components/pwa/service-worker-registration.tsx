@@ -13,6 +13,27 @@ export function ServiceWorkerRegistration() {
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
 
+    const isLocalDev =
+      process.env.NODE_ENV !== 'production' ||
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1';
+
+    if (isLocalDev) {
+      // Never cache Next.js dev chunks (they have no content hashes).
+      // Also clean up any previously registered SW/cache from localhost.
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((registrations) => Promise.all(registrations.map((r) => r.unregister())))
+        .catch(() => undefined);
+      if ('caches' in window) {
+        caches
+          .keys()
+          .then((names) => Promise.all(names.map((name) => caches.delete(name))))
+          .catch(() => undefined);
+      }
+      return;
+    }
+
     const register = () => {
       navigator.serviceWorker
         .register('/sw.js')
