@@ -68,7 +68,7 @@ function BackLink() {
 
 function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onChanged: () => void }) {
   const client = useDataClient();
-  const { actor, mode } = useDemo();
+  const { actor, organization, mode } = useDemo();
   const toast = useToast();
 
   const credentialQuery = useQuery(
@@ -78,7 +78,7 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
   const credential = credentialQuery.state.status === 'ready' ? credentialQuery.state.data : null;
 
   const isCitizen = actor?.role === 'CITIZEN';
-  const isRequester = Boolean(actor?.organizationId && actor.organizationId === consent.requestingOrgId);
+  const isRequester = Boolean((actor?.organizationId ?? organization?.id) && (actor?.organizationId ?? organization?.id) === consent.requestingOrgId);
   const isAdmin = actor?.role === 'ADMIN';
   const canDecide = (isCitizen && consent.citizenId === actor?.userId) || isAdmin;
   const canVerify = (isRequester || isAdmin) && consent.status === 'APPROVED' && Boolean(consent.credentialId);
@@ -142,7 +142,7 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
       approvedClaims,
       expiresAt:
         action === 'APPROVE'
-          ? new Date(DEMO_NOW.getTime() + Number(expiryDays) * 24 * 60 * 60 * 1000).toISOString()
+          ? new Date((mode === 'demo' ? DEMO_NOW.getTime() : Date.now()) + Number(expiryDays) * 24 * 60 * 60 * 1000).toISOString()
           : undefined,
     });
     setBusy(false);
@@ -250,6 +250,12 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
             </div>
           </Panel>
         </>
+      ) : null}
+
+      {mode === 'demo' && consent.status === 'PENDING' ? (
+        <NoticeRow tone="info">
+          This is a preview request. Request QR codes appear for live requests created by the active organization.
+        </NoticeRow>
       ) : null}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">

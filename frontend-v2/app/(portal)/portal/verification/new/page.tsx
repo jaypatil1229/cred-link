@@ -23,7 +23,7 @@ type Mode = 'known' | 'reference';
 
 export default function NewRequestPage() {
   const client = useDataClient();
-  const { actor, profile, organization } = useDemo();
+  const { actor, profile, organization, mode: sessionMode } = useDemo();
   const router = useRouter();
   const toast = useToast();
 
@@ -58,6 +58,8 @@ export default function NewRequestPage() {
   const effectiveCitizenId = mode === 'known' ? selectedRecord?.subjectId ?? '' : manualCitizenId;
   const effectiveCredentialId = mode === 'known' ? credentialId : manualCredentialId.trim();
   const effectiveClaims = mode === 'known' ? Array.from(selectedClaims) : manualClaimList;
+  const expiresAt = () =>
+    new Date((sessionMode === 'demo' ? DEMO_NOW.getTime() : Date.now()) + Number(expiryDays) * 24 * 60 * 60 * 1000).toISOString();
   const invalid = !effectiveCitizenId || !effectiveCredentialId || effectiveClaims.length === 0 || purpose.trim().length < 12;
 
   if (!canRequest) {
@@ -94,7 +96,7 @@ export default function NewRequestPage() {
       credentialId: effectiveCredentialId,
       purpose: purpose.trim(),
       requestedClaims: effectiveClaims,
-      expiresAt: new Date(DEMO_NOW.getTime() + Number(expiryDays) * 24 * 60 * 60 * 1000).toISOString(),
+      expiresAt: expiresAt(),
     });
     setBusy(false);
     if (response.success && response.data) {
@@ -288,7 +290,7 @@ export default function NewRequestPage() {
               </DefinitionRow>
               <DefinitionRow label="Claims">{effectiveClaims.length === 0 ? 'None selected' : effectiveClaims.map(claimLabel).join(', ')}</DefinitionRow>
               <DefinitionRow label="Expires">
-                {formatDate(new Date(DEMO_NOW.getTime() + Number(expiryDays) * 24 * 60 * 60 * 1000).toISOString())}
+                {formatDate(expiresAt())}
               </DefinitionRow>
             </DefinitionList>
             <div className="flex flex-col gap-3 border-t border-line-200 px-5 py-4">
