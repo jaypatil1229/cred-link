@@ -4,6 +4,7 @@ import { ArrowLeft, BadgeCheck, Ban, Check, FileKey2, Fingerprint, Inbox, Scroll
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 
 import { ListRow, ListRowGroup } from '@/components/portal/list-row';
 import { BlockedPanel, ClaimsTable, ErrorBlock, LoadingBlock, NoticeRow, PageBody, Timeline, type TimelineItem } from '@/components/portal/parts';
@@ -67,7 +68,7 @@ function BackLink() {
 
 function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onChanged: () => void }) {
   const client = useDataClient();
-  const { actor } = useDemo();
+  const { actor, mode } = useDemo();
   const toast = useToast();
 
   const credentialQuery = useQuery(
@@ -229,10 +230,26 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
         }
       />
 
-      {consent.status === 'PENDING' && isRequester ? (
-        <NoticeRow tone="warning">
-          This request is waiting on the citizen. No claim from the linked record can be read until a decision is recorded.
-        </NoticeRow>
+      {mode === 'live' && consent.status === 'PENDING' && isRequester ? (
+        <>
+          <NoticeRow tone="warning">
+            This request is waiting on the citizen. No claim from the linked record can be read until a decision is recorded.
+          </NoticeRow>
+          <Panel>
+            <PanelHeader
+              title="Ask the citizen to scan this request"
+              description={`Show this QR to ${consent.citizenName ?? 'the named citizen'}. It opens this request in CredLink; the citizen still chooses whether to share.`}
+            />
+            <div className="flex flex-col items-center gap-3 p-5">
+              <div className="rounded-panel border border-line-200 bg-white p-4">
+                <QRCodeSVG value={`credlink://request/${consent.id}`} size={220} level="M" includeMargin />
+              </div>
+              <p className="max-w-md text-center text-micro text-ink-500">
+                This QR is for this request and this citizen only. Scanning does not approve or share the record.
+              </p>
+            </div>
+          </Panel>
+        </>
       ) : null}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
