@@ -6,7 +6,7 @@
  * fetch handler skips anything under /api/ and all React Server Component
  * payloads. Portal navigations are network-only with a public offline fallback.
  */
-const CACHE_NAME = 'credlink-v2-pwa-v1';
+const CACHE_NAME = 'credlink-v2-pwa-v2';
 
 const PRECACHE_ASSETS = [
   '/',
@@ -55,6 +55,7 @@ function isCacheableAsset(url) {
 }
 
 self.addEventListener('fetch', (event) => {
+  if (self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1') return;
   const { request } = event;
   if (request.method !== 'GET') return;
 

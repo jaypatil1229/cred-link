@@ -8,6 +8,7 @@ import {
   ShareCredentialInput,
 } from '../validators/consent.validator.js';
 import { AppError } from '../types/index.js';
+import { pushService } from './push.service.js';
 import { AuthUser } from '../middleware/authMiddleware.js';
 
 export class ConsentService {
@@ -164,6 +165,9 @@ export class ConsentService {
         console.error('[ConsentService] Batch audit log warning:', auditErr);
       }
 
+      // Tell the citizen's phone (never blocks or fails the request)
+      void pushService.notifyConsentRequest(profile.id, org.name, newConsent.id);
+
       results.push({
         email: cleanEmail,
         citizenId: profile.id,
@@ -280,7 +284,16 @@ export class ConsentService {
       console.error('[ConsentService] Audit log warning:', auditErr);
     }
 
-    return this.formatConsent(newConsent);
+    const formattedRequest = this.formatConsent(newConsent);
+
+    // Tell the citizen's phone (never blocks or fails the request)
+    void pushService.notifyConsentRequest(
+      citizenId,
+      formattedRequest.requestingOrg?.name || 'An organization',
+      newConsent.id
+    );
+
+    return formattedRequest;
   }
 
   /**

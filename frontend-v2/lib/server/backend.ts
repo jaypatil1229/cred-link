@@ -5,18 +5,24 @@
  * server-side variable so it is never exposed to the browser bundle.
  */
 
-const DEFAULT_BACKEND = 'https://credlink-20-production.up.railway.app';
-
 export function backendBaseUrl(): string {
-  const raw =
-    process.env.BACKEND_URL ||
-    process.env.NEXT_PUBLIC_BACKEND_PRODUCTION_URL ||
-    process.env.NEXT_PUBLIC_API_URL ||
-    DEFAULT_BACKEND;
-  let cleaned = raw.trim().replace(/\/+$/, '');
-  cleaned = cleaned.replace(/cred-link-production\.up\.railway\.app/gi, 'credlink-20-production.up.railway.app');
-  cleaned = cleaned.replace(/https?:\/\/cred-link(-20)?-production\.up\.railway\.app/gi, 'https://credlink-20-production.up.railway.app');
-  return cleaned;
+  const raw = process.env.BACKEND_URL?.trim();
+  if (!raw) {
+    throw new Error('BACKEND_URL is required. Set it in frontend-v2/.env.local and the Vercel project environment.');
+  }
+
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error('BACKEND_URL must be an absolute HTTP or HTTPS URL.');
+  }
+
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || (url.pathname !== '/' && url.pathname !== '')) {
+    throw new Error('BACKEND_URL must be an HTTP(S) backend origin without credentials, path, query, or fragment.');
+  }
+
+  return url.origin;
 }
 
 export async function readJson(response: Response): Promise<unknown> {

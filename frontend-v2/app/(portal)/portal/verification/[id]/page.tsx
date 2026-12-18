@@ -4,6 +4,7 @@ import { ArrowLeft, BadgeCheck, Ban, Check, FileKey2, Fingerprint, Inbox, Scroll
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 
 import { ListRow, ListRowGroup } from '@/components/portal/list-row';
 import { BlockedPanel, ClaimsTable, ErrorBlock, LoadingBlock, NoticeRow, PageBody, Timeline, type TimelineItem } from '@/components/portal/parts';
@@ -67,7 +68,7 @@ function BackLink() {
 
 function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onChanged: () => void }) {
   const client = useDataClient();
-  const { actor } = useDemo();
+  const { actor, organization, mode } = useDemo();
   const toast = useToast();
 
   const credentialQuery = useQuery(
@@ -77,10 +78,19 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
   const credential = credentialQuery.state.status === 'ready' ? credentialQuery.state.data : null;
 
   const isCitizen = actor?.role === 'CITIZEN';
-  const isRequester = Boolean(actor?.organizationId && actor.organizationId === consent.requestingOrgId);
+  const isRequester = Boolean((actor?.organizationId ?? organization?.id) && (actor?.organizationId ?? organization?.id) === consent.requestingOrgId);
   const isAdmin = actor?.role === 'ADMIN';
+  // getConsent() is already access-controlled by the backend to the citizen,
+  // an active member of the requesting organization, or a network admin.
+  // Allow any authorized non-subject requester (including org members whose
+  // base profile role is CITIZEN) to display the request QR.
+  const canShowRequestQr =
+    mode === 'live' &&
+    consent.status === 'PENDING' &&
+    Boolean(actor && (isRequester || isAdmin || !isCitizen) && actor.userId !== consent.citizenId);
   const canDecide = (isCitizen && consent.citizenId === actor?.userId) || isAdmin;
   const canVerify = (isRequester || isAdmin) && consent.status === 'APPROVED' && Boolean(consent.credentialId);
+  const canReadClaimValues = consent.status === 'APPROVED' || Boolean(consent.consumedAt) || canDecide;
 
   const [selected, setSelected] = useState<Set<string>>(new Set(consent.requestedClaims));
   const [expiryDays, setExpiryDays] = useState('30');
@@ -94,9 +104,13 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
   }, [consent.id, consent.requestedClaims]);
 
   const claimEntriesForRecord = useMemo(() => {
-    if (credential) return claimEntries(credential.claims);
-    return consent.requestedClaims.map((key) => ({ key, label: claimLabel(key), value: 'Hidden until approval' }));
-  }, [credential, consent.requestedClaims]);
+    if (credential && canReadClaimValues) return claimEntries(credential.claims);
+    return consent.requestedClaims.map((key) => ({
+      key,
+      label: claimLabel(key),
+      value: consent.status === 'PENDING' ? 'Hidden until approval' : 'Not shared',
+    }));
+  }, [credential, canReadClaimValues, consent.requestedClaims, consent.status]);
 
   const valueByKey = useMemo(() => new Map(claimEntriesForRecord.map((entry) => [entry.key, entry.value])), [claimEntriesForRecord]);
 
@@ -141,7 +155,7 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
       approvedClaims,
       expiresAt:
         action === 'APPROVE'
-          ? new Date(DEMO_NOW.getTime() + Number(expiryDays) * 24 * 60 * 60 * 1000).toISOString()
+          ? new Date(Date.now() + Number(expiryDays) * 24 * 60 * 60 * 1000).toISOString()
           : undefined,
     });
     setBusy(false);
@@ -229,9 +243,31 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
         }
       />
 
-      {consent.status === 'PENDING' && isRequester ? (
-        <NoticeRow tone="warning">
-          This request is waiting on the citizen. No claim from the linked record can be read until a decision is recorded.
+      {canShowRequestQr ? (
+        <>
+          <NoticeRow tone="warning">
+            This request is waiting on the citizen. No claim from the linked record can be read until a decision is recorded.
+          </NoticeRow>
+          <Panel>
+            <PanelHeader
+              title="Ask the citizen to scan this request"
+              description={`Show this QR to ${consent.citizenName ?? 'the named citizen'}. It opens this request in CredLink; the citizen still chooses whether to share.`}
+            />
+            <div className="flex flex-col items-center gap-3 p-5">
+              <div className="rounded-panel border border-line-200 bg-white p-4">
+                <QRCodeSVG value={`credlink://request/${consent.id}`} size={220} level="M" includeMargin />
+              </div>
+              <p className="max-w-md text-center text-micro text-ink-500">
+                This QR is for this request and this citizen only. Scanning does not approve or share the record.
+              </p>
+            </div>
+          </Panel>
+        </>
+      ) : null}
+
+      {mode === 'demo' && consent.status === 'PENDING' ? (
+        <NoticeRow tone="info">
+          This is a preview request. Request QR codes appear for live requests created by the active organization.
         </NoticeRow>
       ) : null}
 
@@ -262,10 +298,19 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
                 ))}
               </ul>
             ) : (
-              <ClaimsTable
-                claims={Object.fromEntries(claimEntriesForRecord.map((entry) => [entry.key, valueByKey.get(entry.key) ?? '' ]))}
-                selected={new Set(consent.approvedClaims.length > 0 ? consent.approvedClaims : consent.requestedClaims)}
-              />
+              (() => {
+                const visibleKeys =
+                  consent.status === 'APPROVED' || consent.approvedClaims.length > 0
+                    ? consent.approvedClaims
+                    : consent.requestedClaims;
+                const visibleKeySet = new Set(visibleKeys);
+                const visibleClaims = Object.fromEntries(
+                  claimEntriesForRecord
+                    .filter((entry) => visibleKeySet.has(entry.key))
+                    .map((entry) => [entry.key, valueByKey.get(entry.key) ?? '']),
+                );
+                return <ClaimsTable claims={visibleClaims} selected={visibleKeySet} />;
+              })()
             )}
           </Panel>
 

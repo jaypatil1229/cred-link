@@ -155,6 +155,28 @@ export class AuthService {
   }
 
   /**
+   * Exchanges a refresh token for a fresh access token (mobile apps keep users
+   * signed in this way because access tokens are short-lived).
+   */
+  async refreshSession(refreshToken: string) {
+    const { data, error } = await supabaseClient.auth.refreshSession({
+      refresh_token: refreshToken,
+    });
+
+    if (error || !data.session) {
+      throw new AppError('Session expired. Please sign in again.', 401);
+    }
+
+    return {
+      session: {
+        access_token: data.session.access_token,
+        refresh_token: data.session.refresh_token,
+        expires_at: data.session.expires_at,
+      },
+    };
+  }
+
+  /**
    * Logs out the user session.
    */
   async logoutUser(token: string) {
