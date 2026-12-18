@@ -271,6 +271,10 @@ export class CredentialService {
 
     const userOrgIds = (memberships || []).map((m) => m.organization_id);
 
+    // Approved claims per credential reached through consent, so list rows can be
+    // disclosed at the same granularity as detail reads.
+    const consentApprovedByCredential = new Map<string, string[]>();
+
     let queryBuilder = supabaseAdmin
       .from('credentials')
       .select('*, issuer:organizations(id, name, code, did)', { count: 'exact' });
@@ -289,14 +293,21 @@ export class CredentialService {
           // Check for active approved consents for requester organizations
           const { data: activeConsents } = await supabaseAdmin
             .from('consents')
-            .select('credential_id')
+            .select('credential_id, approved_claims')
             .in('requesting_org_id', userOrgIds)
             .eq('status', 'APPROVED')
             .not('credential_id', 'is', null);
 
-          const consentedCredIds = (activeConsents || [])
-            .map((c: any) => c.credential_id)
-            .filter(Boolean);
+          for (const consent of activeConsents || []) {
+            if (consent.credential_id) {
+              consentApprovedByCredential.set(
+                consent.credential_id,
+                Array.isArray(consent.approved_claims) ? consent.approved_claims : [],
+              );
+            }
+          }
+
+          const consentedCredIds = Array.from(consentApprovedByCredential.keys());
 
           const allowedConditions = [
             `subject_id.eq.${actor.id}`,
@@ -360,6 +371,29 @@ export class CredentialService {
           subjectName = subjectProfile?.full_name || null;
         }
 
+        const consentApproved = consentApprovedByCredential.get(cred.id);
+
+        // Consent-scoped rows release only the approved claims, never the signed payload.
+        let listedClaims = cred.claims;
+        let listedSignature: string | null = cred.issuer_signature;
+        let listedQr: string | null = cred.qr_payload;
+        if (consentApproved !== undefined) {
+          const sourceClaims = cred.claims && typeof cred.claims === 'object' && !Array.isArray(cred.claims) ? cred.claims : {};
+          const filtered: Record<string, unknown> = {};
+          for (const key of consentApproved) {
+            if (key === 'all') {
+              for (const [claimKey, claimValue] of Object.entries(sourceClaims)) {
+                if (!claimKey.startsWith('_')) filtered[claimKey] = claimValue;
+              }
+            } else if (Object.hasOwn(sourceClaims, key)) {
+              filtered[key] = sourceClaims[key];
+            }
+          }
+          listedClaims = filtered;
+          listedSignature = null;
+          listedQr = null;
+        }
+
         return {
           id: cred.id,
           subjectId: cred.subject_id,
@@ -369,14 +403,14 @@ export class CredentialService {
           domain: cred.domain,
           credentialType: cred.credential_type,
           title: cred.title,
-          claims: cred.claims,
+          claims: listedClaims,
           issuanceDate: cred.issuance_date,
           expirationDate: cred.expiration_date,
           status: cred.status,
           revocationReason,
           revokedAt,
-          issuerSignature: cred.issuer_signature,
-          qrPayload: cred.qr_payload,
+          issuerSignature: listedSignature,
+          qrPayload: listedQr,
           createdAt: cred.created_at,
           updatedAt: cred.updated_at,
         };
@@ -414,6 +448,7 @@ export class CredentialService {
     }
 
     // Access control check
+    let consentApprovedClaims: string[] | null = null;
     if (actor.role !== 'ADMIN' && cred.subject_id !== actor.id) {
       const { data: member } = await supabaseAdmin
         .from('organization_members')
@@ -438,7 +473,7 @@ export class CredentialService {
 
         const { data: consent } = await supabaseAdmin
           .from('consents')
-          .select('id')
+          .select('id, approved_claims, expires_at')
           .eq('citizen_id', cred.subject_id)
           .in('requesting_org_id', actorOrgIds)
           .eq('status', 'APPROVED')
@@ -448,6 +483,13 @@ export class CredentialService {
         if (!consent) {
           throw new AppError('Forbidden. You are not authorized to view this credential.', 403);
         }
+
+        if (consent.expires_at && new Date(consent.expires_at) < new Date()) {
+          throw new AppError('Forbidden. The consent covering this credential has expired.', 403);
+        }
+
+        // Consent grants access only to the claims the citizen approved.
+        consentApprovedClaims = Array.isArray(consent.approved_claims) ? consent.approved_claims : [];
       }
     }
 
@@ -462,6 +504,26 @@ export class CredentialService {
 
     const issuerObj = Array.isArray(cred.issuer) ? cred.issuer[0] : cred.issuer;
 
+    // Consent-scoped reads release only the approved claims, never the signed
+    // payload or unapproved claim values.
+    let disclosedClaims = cred.claims;
+    let disclosedSignature: string | null = cred.issuer_signature;
+    if (consentApprovedClaims !== null) {
+      const sourceClaims = cred.claims && typeof cred.claims === 'object' && !Array.isArray(cred.claims) ? cred.claims : {};
+      const filtered: Record<string, unknown> = {};
+      for (const key of consentApprovedClaims) {
+        if (key === 'all') {
+          for (const [claimKey, claimValue] of Object.entries(sourceClaims)) {
+            if (!claimKey.startsWith('_')) filtered[claimKey] = claimValue;
+          }
+        } else if (Object.hasOwn(sourceClaims, key)) {
+          filtered[key] = sourceClaims[key];
+        }
+      }
+      disclosedClaims = filtered;
+      disclosedSignature = null;
+    }
+
     return {
       id: cred.id,
       subjectId: cred.subject_id,
@@ -470,14 +532,14 @@ export class CredentialService {
       domain: cred.domain,
       credentialType: cred.credential_type,
       title: cred.title,
-      claims: cred.claims,
+      claims: disclosedClaims,
       issuanceDate: cred.issuance_date,
       expirationDate: cred.expiration_date,
       status: cred.status,
       revocationReason,
       revokedAt,
-      issuerSignature: cred.issuer_signature,
-      qrPayload: cred.qr_payload,
+      issuerSignature: disclosedSignature,
+      qrPayload: consentApprovedClaims !== null ? null : cred.qr_payload,
       createdAt: cred.created_at,
       updatedAt: cred.updated_at,
     };

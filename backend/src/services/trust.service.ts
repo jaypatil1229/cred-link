@@ -438,11 +438,17 @@ export class TrustService {
       };
     }
 
-    // Step 5: Mode B — Bank/Hospital verification request with consent (only if consentId is provided)
-    let allowedClaims: Record<string, any> = verifiedVc.credentialSubject || {};
+    // Step 5: Mode B — Bank/Hospital verification request with consent (only if consentId is provided).
+    // Without a consent there is no authorization to release any claim: allowedClaims
+    // stays empty and the response carries only the credential summary and checks.
+    let allowedClaims: Record<string, any> = {};
     let consentSummary: any = null;
 
     if (input.consentId) {
+      if (!input.verifierOrgId) {
+        throw new AppError('verifierOrgId is required when verifying with a consent', 400);
+      }
+
       const { data: consentRecord } = await supabaseAdmin
         .from('consents')
         .select('*')
@@ -483,7 +489,7 @@ export class TrustService {
 
       const filteredClaims: Record<string, any> = {};
       for (const [key, value] of Object.entries(rawVerifiedClaims)) {
-        if (key === 'id' || key === 'canary') continue;
+        if (key === 'id' || key.startsWith('_')) continue;
         const isRequested = requestedClaims.includes(key) || requestedClaims.includes('all');
         const isApproved = approvedClaims.includes(key) || approvedClaims.includes('all');
         if (isRequested && isApproved) {
@@ -492,13 +498,14 @@ export class TrustService {
       }
       allowedClaims = filteredClaims;
 
-      // Atomic guarded consumption: APPROVED -> EXPIRED (respects consents_status_check in DB)
+      // Atomic guarded transition: APPROVED -> EXPIRED (respects consents_status_check in DB).
+      // Only the row that is still APPROVED can transition, which prevents replay.
+      const consumedAt = new Date().toISOString();
       const { data: consumedConsent, error: consumeError } = await supabaseAdmin
         .from('consents')
         .update({
           status: 'EXPIRED',
-          expires_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+          updated_at: consumedAt,
         })
         .eq('id', input.consentId)
         .eq('status', 'APPROVED')
@@ -512,7 +519,7 @@ export class TrustService {
       consentSummary = {
         consentId: consentRecord.id,
         status: 'CONSUMED',
-        consumedAt: new Date().toISOString(),
+        consumedAt,
         purpose: consentRecord.purpose,
       };
     }

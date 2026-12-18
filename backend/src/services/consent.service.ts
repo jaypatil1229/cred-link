@@ -30,16 +30,16 @@ export class ConsentService {
         ? { id: reqOrg.id, name: reqOrg.name, code: reqOrg.code }
         : null,
       credentialId: consent.credential_id || null,
+      // Header only: claim values and the signed payload are never disclosed to a
+      // requester before the citizen approves them (they come from share-access).
       credential: credObj
         ? {
             id: credObj.id,
             title: credObj.title,
             credentialType: credObj.credential_type,
             status: credObj.status,
-            claims: credObj.claims,
             domain: credObj.domain,
             issuanceDate: credObj.issuance_date,
-            issuerSignature: credObj.issuer_signature,
           }
         : null,
       domain: consent.domain,
@@ -260,7 +260,7 @@ export class ConsentService {
         status: 'PENDING',
         expires_at: expiresAt || null,
       })
-      .select('*, requesting_org:organizations(id, name, code), citizen:profiles(id, full_name, email), credential:credentials(id, title, credential_type, status, claims, domain, issuance_date, issuer_signature, qr_payload)')
+      .select('*, requesting_org:organizations(id, name, code), citizen:profiles(id, full_name, email), credential:credentials(id, title, credential_type, status, domain, issuance_date)')
       .single();
 
     if (insertError || !newConsent) {
@@ -412,7 +412,7 @@ export class ConsentService {
         expires_at: input.expiresAt || consent.expires_at,
       })
       .eq('id', consentId)
-      .select('*, requesting_org:organizations(id, name, code), citizen:profiles(id, full_name, email), credential:credentials(id, title, credential_type, status, claims, domain, issuance_date, issuer_signature, qr_payload)')
+      .select('*, requesting_org:organizations(id, name, code), citizen:profiles(id, full_name, email), credential:credentials(id, title, credential_type, status, domain, issuance_date)')
       .single();
 
     if (updateError || !updatedConsent) {
@@ -518,7 +518,7 @@ export class ConsentService {
 
     let queryBuilder = supabaseAdmin
       .from('consents')
-      .select('*, requesting_org:organizations(id, name, code), citizen:profiles(id, full_name, email), credential:credentials(id, title, credential_type, status, claims, domain, issuance_date, issuer_signature, qr_payload)', { count: 'exact' });
+      .select('*, requesting_org:organizations(id, name, code), citizen:profiles(id, full_name, email), credential:credentials(id, title, credential_type, status, domain, issuance_date)', { count: 'exact' });
 
     // Authorization scoping
     if (actor.role !== 'ADMIN') {
@@ -665,22 +665,27 @@ export class ConsentService {
       throw new AppError('Forbidden. Approved consent has expired or does not cover this credential domain.', 403);
     }
 
-    // 4. Selective Disclosure: Filter claims based on approved_claims
-    const rawClaims = cred.claims || {};
-    let sharedClaims: any = {};
+    // 4. Selective Disclosure: only claims the citizen explicitly approved.
+    // Fail closed: never widen to the full claim set when the approved list is
+    // empty or names keys the record does not have.
+    const rawClaims = cred.claims && typeof cred.claims === 'object' && !Array.isArray(cred.claims) ? cred.claims : {};
+    const approvedKeys: string[] = Array.isArray(validConsent.approved_claims) ? validConsent.approved_claims : [];
+    const sharedClaims: Record<string, unknown> = {};
 
-    if (Array.isArray(validConsent.approved_claims) && validConsent.approved_claims.length > 0) {
-      for (const key of validConsent.approved_claims) {
-        if (key in rawClaims) {
-          sharedClaims[key] = rawClaims[key];
+    for (const key of approvedKeys) {
+      if (key === 'all') {
+        for (const [claimKey, claimValue] of Object.entries(rawClaims)) {
+          if (!claimKey.startsWith('_')) sharedClaims[claimKey] = claimValue;
         }
+        continue;
       }
-      // If approved_claims had keys that didn't match directly (e.g. ['all'] or empty match fallback)
-      if (Object.keys(sharedClaims).length === 0) {
-        sharedClaims = rawClaims;
+      if (Object.hasOwn(rawClaims, key)) {
+        sharedClaims[key] = rawClaims[key];
       }
-    } else {
-      sharedClaims = rawClaims;
+    }
+
+    if (Object.keys(sharedClaims).length === 0) {
+      throw new AppError('Forbidden. The approved consent covers no claims on this credential.', 403);
     }
 
     // 5. Audit log access

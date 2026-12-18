@@ -70,15 +70,26 @@ export class ProfileService {
   }
 
   /**
-   * Retrieves all active citizen profiles for authorized issuers to select as credential subjects.
+   * Retrieves citizen profiles for subject selection, scoped to the caller's
+   * legitimate workflow instead of exposing the whole directory:
+   * - Network admins see every active citizen.
+   * - Active institution members (issuers and verifiers) see active citizens,
+   *   which issuance and consent-request screens need.
+   * - Citizens and unaffiliated accounts only see themselves.
+   * Contact details (phone) are never part of the directory projection.
    */
-  async listCitizens() {
-    const { data: citizens, error } = await supabaseAdmin
+  async listCitizens(actor: { id: string; role: string; organizationId?: string | null }) {
+    let query = supabaseAdmin
       .from('profiles')
-      .select('id, full_name, email, phone, role, account_status, created_at')
+      .select('id, full_name, email, role, account_status, created_at')
       .eq('role', 'CITIZEN')
-      .eq('account_status', 'ACTIVE')
-      .order('full_name', { ascending: true });
+      .eq('account_status', 'ACTIVE');
+
+    if (actor.role !== 'ADMIN' && !actor.organizationId) {
+      query = query.eq('id', actor.id);
+    }
+
+    const { data: citizens, error } = await query.order('full_name', { ascending: true });
 
     if (error) {
       console.error('[ProfileService] List citizens error:', error);
@@ -89,7 +100,7 @@ export class ProfileService {
       id: c.id,
       fullName: c.full_name,
       email: c.email,
-      phone: c.phone,
+      phone: null,
       role: c.role,
       accountStatus: c.account_status,
       createdAt: c.created_at,
