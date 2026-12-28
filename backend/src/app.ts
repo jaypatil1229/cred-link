@@ -15,6 +15,7 @@ import auditRoutes from './routes/audit.routes.js';
 import demoRoutes from './routes/demo.routes.js';
 import pushRoutes from './routes/push.routes.js';
 import shareRoutes from './routes/share.routes.js';
+import statsRoutes from './routes/stats.routes.js';
 import { notFoundHandler } from './middleware/notFound.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
@@ -60,6 +61,7 @@ app.use('/api/verification', verificationRoutes);
 app.use('/api/audit-logs', auditRoutes);
 app.use('/api/demo', demoRoutes);
 app.use('/api/push-tokens', pushRoutes);
+app.use('/api/stats', statsRoutes);
 app.use('/api/shares', shareRoutes);
 
 // Catch-all 404 handler
