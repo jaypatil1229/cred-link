@@ -1,3 +1,4 @@
+import { selectApprovedClaims } from './claim-disclosure.js';
 import { supabaseAdmin } from '../config/supabase.js';
 import {
   RequestConsentInput,
@@ -668,21 +669,7 @@ export class ConsentService {
     // 4. Selective Disclosure: only claims the citizen explicitly approved.
     // Fail closed: never widen to the full claim set when the approved list is
     // empty or names keys the record does not have.
-    const rawClaims = cred.claims && typeof cred.claims === 'object' && !Array.isArray(cred.claims) ? cred.claims : {};
-    const approvedKeys: string[] = Array.isArray(validConsent.approved_claims) ? validConsent.approved_claims : [];
-    const sharedClaims: Record<string, unknown> = {};
-
-    for (const key of approvedKeys) {
-      if (key === 'all') {
-        for (const [claimKey, claimValue] of Object.entries(rawClaims)) {
-          if (!claimKey.startsWith('_')) sharedClaims[claimKey] = claimValue;
-        }
-        continue;
-      }
-      if (Object.hasOwn(rawClaims, key)) {
-        sharedClaims[key] = rawClaims[key];
-      }
-    }
+    const sharedClaims = selectApprovedClaims(cred.claims, validConsent.approved_claims, validConsent.requested_claims);
 
     if (Object.keys(sharedClaims).length === 0) {
       throw new AppError('Forbidden. The approved consent covers no claims on this credential.', 403);

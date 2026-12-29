@@ -85,7 +85,16 @@ export class ProfileService {
       .eq('role', 'CITIZEN')
       .eq('account_status', 'ACTIVE');
 
-    if (actor.role !== 'ADMIN' && !actor.organizationId) {
+    let canBrowse = actor.role === 'ADMIN';
+    if (['COLLEGE', 'BANK', 'HOSPITAL', 'EMPLOYER'].includes(actor.role) && actor.organizationId) {
+      const { data: organization } = await supabaseAdmin.from('organizations')
+        .select('id')
+        .eq('id', actor.organizationId)
+        .eq('verification_status', 'APPROVED')
+        .maybeSingle();
+      canBrowse = Boolean(organization);
+    }
+    if (!canBrowse) {
       query = query.eq('id', actor.id);
     }
 

@@ -31,7 +31,7 @@ async function countRows(
 ): Promise<number> {
   const builder = apply(supabaseAdmin.from(table).select('*', { count: 'exact', head: true }));
   const { count, error } = await builder;
-  if (error) return 0;
+  if (error || count === null) throw new Error('Dashboard statistics unavailable');
   return count ?? 0;
 }
 

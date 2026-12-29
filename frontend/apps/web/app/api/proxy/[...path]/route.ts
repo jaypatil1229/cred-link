@@ -9,7 +9,7 @@ import {
   setRefreshCookie,
   setSessionCookie,
 } from '@/lib/server/session';
-import { backendRefreshExchange, createRefreshCoordinator, type SessionTokens } from '@/lib/server/session-refresh';
+import { refreshFromCookie } from '@/lib/server/refresh-from-cookie';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,9 +18,7 @@ export const dynamic = 'force-dynamic';
  * until a deferred security fix is merged and verified. The refusal is enforced
  * here, server-side, so the UI gate is a courtesy and not the control.
  *
- * `consents/share-access`: on the current backend an approved consent with an
- * empty approved-claims set returns every claim on the credential (fail-open
- * selective disclosure). Blocked until `security/p0-fixes` lands.
+ * Keep `consents/share-access` gated pending endpoint-level security acceptance.
  */
 const SECURITY_BLOCKED_PATHS: Array<{ method: string; segments: string[]; code: string; reason: string }> = [
   {
@@ -40,24 +38,6 @@ function securityBlock(path: string[], method: string): { code: string; reason: 
     }
   }
   return null;
-}
-
-interface RefreshedSession extends SessionTokens {}
-
-// One coordinator per server process. Concurrent proxied requests that hit an
-// expired access cookie with the same refresh token share a single exchange, so
-// Supabase's single-use refresh rotation cannot invalidate the other requests.
-// `backendBaseUrl()` is resolved lazily so a deployment env change is honoured.
-const refreshCoordinator = createRefreshCoordinator(backendRefreshExchange(() => backendBaseUrl(), fetch));
-
-/**
- * Exchanges the HttpOnly refresh cookie for a new access token.
- * Returns null when there is no refresh cookie or Supabase rejects it.
- */
-async function refreshSession(request: NextRequest): Promise<RefreshedSession | null> {
-  const refreshToken = request.cookies.get(REFRESH_COOKIE)?.value;
-  if (!refreshToken) return null;
-  return refreshCoordinator.refresh(refreshToken);
 }
 
 type RouteContext = { params: Promise<{ path: string[] }> };
@@ -80,7 +60,7 @@ function csrfValid(request: NextRequest): boolean {
  */
 async function proxyRequest(request: NextRequest, context: RouteContext): Promise<NextResponse> {
   const token = request.cookies.get(SESSION_COOKIE)?.value;
-  if (!token) {
+  if (!token && !request.cookies.has(REFRESH_COOKIE)) {
     return NextResponse.json(
       { success: false, error: 'Authentication required.', code: 'unauthenticated', timestamp: timestamp() },
       { status: 401 },
@@ -115,16 +95,16 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
 
   let upstream: Response;
   try {
-    upstream = await fetch(target, { method, headers, body, cache: 'no-store' });
+    upstream = token ? await fetch(target, { method, headers, body, cache: 'no-store' }) : new Response(null, { status: 401 });
   } catch {
     return NextResponse.json({ success: false, error: 'The service could not be reached.', timestamp: timestamp() }, { status: 503 });
   }
 
   // Expired access token: refresh once server-side and retry the same request. The
   // browser never sees a token, and a rejected refresh ends the session cleanly.
-  let renewed: RefreshedSession | null = null;
+  let renewed = null;
   if (upstream.status === 401) {
-    renewed = await refreshSession(request);
+    renewed = await refreshFromCookie(request);
     if (renewed) {
       headers.set('Authorization', `Bearer ${renewed.accessToken}`);
       try {
