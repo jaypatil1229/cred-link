@@ -63,7 +63,14 @@ export async function initIssuerAgent() {
 
   console.log(`[Veramo] Issuer DID loaded and verified: ${env.ISSUER_DID} [Key: REDACTED]`);
 
-  // Phase 4: Idempotent Database registration for National Institute of Technology
+  // Phase 4: Idempotent Database registration for National Institute of Technology.
+  // Set ISSUER_DB_SYNC=off for local runs against a shared database so startup never
+  // rewrites the live organization or trust-registry rows. Default behaviour unchanged.
+  if (process.env.ISSUER_DB_SYNC === 'off') {
+    console.log('[Veramo] ISSUER_DB_SYNC=off — skipping organization/trust registry writes.');
+    return { did: env.ISSUER_DID, organization: null };
+  }
+
   cachedIssuerOrg = await syncIssuerDatabaseRecord(env.ISSUER_DID);
   console.log(`[Veramo] NIT Issuer organization synced in DB (ID: ${cachedIssuerOrg.id})`);
 

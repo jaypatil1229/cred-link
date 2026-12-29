@@ -1,3 +1,4 @@
+import { selectApprovedClaims } from './claim-disclosure.js';
 import crypto from 'crypto';
 import { supabaseAdmin } from '../config/supabase.js';
 import { env } from '../config/env.js';
@@ -157,11 +158,20 @@ export class CredentialService {
     const tempId = crypto.randomUUID();
     const issuanceDate = new Date().toISOString();
     const credentialIdUri = `urn:uuid:${tempId}`;
-    // Only use the org's DID if it's a real Veramo-managed did:key: DID.
-    // Fake did:credlink: DIDs are not managed by this agent — fall back to the persistent issuer DID.
-    const effectiveIssuerDid = (issuerOrg.did && issuerOrg.did.startsWith('did:key:'))
-      ? issuerOrg.did
-      : getIssuerDid();
+    const effectiveIssuerDid = getIssuerDid();
+    if (issuerOrg.did !== effectiveIssuerDid) {
+      throw new AppError('No configured signing identity belongs to this issuer organization.', 409);
+    }
+
+    const { data: issuerTrust } = await supabaseAdmin.from('trust_registry')
+      .select('verification_metadata')
+      .eq('organization_id', issuerOrgId)
+      .eq('issuer_identifier', effectiveIssuerDid)
+      .eq('trust_status', 'VERIFIED')
+      .maybeSingle();
+    if (issuerTrust?.verification_metadata?.accredited_for !== domain) {
+      throw new AppError('The configured issuer is not accredited for this credential domain.', 403);
+    }
 
     const studentProfileId = subjectProfile.id;
     const credentialSubject: Record<string, any> = {
@@ -271,6 +281,10 @@ export class CredentialService {
 
     const userOrgIds = (memberships || []).map((m) => m.organization_id);
 
+    // Approved claims per credential reached through consent, so list rows can be
+    // disclosed at the same granularity as detail reads.
+    const consentApprovedByCredential = new Map<string, { approved: unknown; requested: unknown }>();
+
     let queryBuilder = supabaseAdmin
       .from('credentials')
       .select('*, issuer:organizations(id, name, code, did)', { count: 'exact' });
@@ -289,14 +303,22 @@ export class CredentialService {
           // Check for active approved consents for requester organizations
           const { data: activeConsents } = await supabaseAdmin
             .from('consents')
-            .select('credential_id')
+            .select('credential_id, approved_claims, requested_claims')
             .in('requesting_org_id', userOrgIds)
             .eq('status', 'APPROVED')
+            .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
             .not('credential_id', 'is', null);
 
-          const consentedCredIds = (activeConsents || [])
-            .map((c: any) => c.credential_id)
-            .filter(Boolean);
+          for (const consent of activeConsents || []) {
+            if (consent.credential_id) {
+              consentApprovedByCredential.set(
+                consent.credential_id,
+                { approved: consent.approved_claims, requested: consent.requested_claims },
+              );
+            }
+          }
+
+          const consentedCredIds = Array.from(consentApprovedByCredential.keys());
 
           const allowedConditions = [
             `subject_id.eq.${actor.id}`,
@@ -360,6 +382,19 @@ export class CredentialService {
           subjectName = subjectProfile?.full_name || null;
         }
 
+        const consentApproved = consentApprovedByCredential.get(cred.id);
+
+        // Consent-scoped rows release only the approved claims, never the signed payload.
+        let listedClaims = cred.claims;
+        let listedSignature: string | null = cred.issuer_signature;
+        let listedQr: string | null = cred.qr_payload;
+        if (consentApproved !== undefined && cred.subject_id !== actor.id && !userOrgIds.includes(cred.issuer_org_id)) {
+          listedClaims = selectApprovedClaims(cred.claims, consentApproved.approved, consentApproved.requested);
+          subjectName = null;
+          listedSignature = null;
+          listedQr = null;
+        }
+
         return {
           id: cred.id,
           subjectId: cred.subject_id,
@@ -369,14 +404,14 @@ export class CredentialService {
           domain: cred.domain,
           credentialType: cred.credential_type,
           title: cred.title,
-          claims: cred.claims,
+          claims: listedClaims,
           issuanceDate: cred.issuance_date,
           expirationDate: cred.expiration_date,
           status: cred.status,
           revocationReason,
           revokedAt,
-          issuerSignature: cred.issuer_signature,
-          qrPayload: cred.qr_payload,
+          issuerSignature: listedSignature,
+          qrPayload: listedQr,
           createdAt: cred.created_at,
           updatedAt: cred.updated_at,
         };
@@ -414,6 +449,8 @@ export class CredentialService {
     }
 
     // Access control check
+    let consentApprovedClaims: unknown[] | null = null;
+    let consentRequestedClaims: unknown = null;
     if (actor.role !== 'ADMIN' && cred.subject_id !== actor.id) {
       const { data: member } = await supabaseAdmin
         .from('organization_members')
@@ -438,16 +475,26 @@ export class CredentialService {
 
         const { data: consent } = await supabaseAdmin
           .from('consents')
-          .select('id')
+          .select('id, approved_claims, requested_claims, expires_at')
           .eq('citizen_id', cred.subject_id)
           .in('requesting_org_id', actorOrgIds)
           .eq('status', 'APPROVED')
-          .or(`credential_id.eq.${cred.id},domain.eq.${cred.domain},domain.eq.all`)
+          .eq('credential_id', cred.id)
+          .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
+          .limit(1)
           .maybeSingle();
 
         if (!consent) {
           throw new AppError('Forbidden. You are not authorized to view this credential.', 403);
         }
+
+        if (consent.expires_at && new Date(consent.expires_at) < new Date()) {
+          throw new AppError('Forbidden. The consent covering this credential has expired.', 403);
+        }
+
+        // Consent grants access only to the claims the citizen approved.
+        consentRequestedClaims = consent.requested_claims;
+        consentApprovedClaims = Array.isArray(consent.approved_claims) ? consent.approved_claims : [];
       }
     }
 
@@ -462,6 +509,18 @@ export class CredentialService {
 
     const issuerObj = Array.isArray(cred.issuer) ? cred.issuer[0] : cred.issuer;
 
+    // Consent-scoped reads release only the approved claims, never the signed
+    // payload or unapproved claim values.
+    let disclosedClaims = cred.claims;
+    let disclosedSignature: string | null = cred.issuer_signature;
+    if (consentApprovedClaims !== null) {
+      disclosedClaims = selectApprovedClaims(cred.claims, consentApprovedClaims, consentRequestedClaims);
+      if (Object.keys(disclosedClaims).length === 0) {
+        throw new AppError('Forbidden. The consent covers no claims on this credential.', 403);
+      }
+      disclosedSignature = null;
+    }
+
     return {
       id: cred.id,
       subjectId: cred.subject_id,
@@ -470,14 +529,14 @@ export class CredentialService {
       domain: cred.domain,
       credentialType: cred.credential_type,
       title: cred.title,
-      claims: cred.claims,
+      claims: disclosedClaims,
       issuanceDate: cred.issuance_date,
       expirationDate: cred.expiration_date,
       status: cred.status,
       revocationReason,
       revokedAt,
-      issuerSignature: cred.issuer_signature,
-      qrPayload: cred.qr_payload,
+      issuerSignature: disclosedSignature,
+      qrPayload: consentApprovedClaims !== null ? null : cred.qr_payload,
       createdAt: cred.created_at,
       updatedAt: cred.updated_at,
     };
@@ -684,6 +743,7 @@ export class CredentialService {
       .from('trust_registry')
       .select('*, organization:organizations(id, name, code, domain, did, is_issuer, verification_status)')
       .eq('issuer_identifier', issuerDid)
+      .eq('organization_id', credRecord.issuer_org_id)
       .maybeSingle();
 
     if (!trustEntry || trustEntry.trust_status !== 'VERIFIED') {
@@ -756,7 +816,8 @@ export class CredentialService {
       credentialIdUri: signedIdUri,
       issuerDid,
       subjectId: credRecord.subject_id,
-      claims: verifiedVc.credentialSubject,
+      claims: _actor.role === 'ADMIN' || _actor.id === credRecord.subject_id
+        ? verifiedVc.credentialSubject : {},
       cryptographicVerification: {
         signatureValid: true,
         algorithm: detectedAlgorithm,

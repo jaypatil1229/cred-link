@@ -1,5 +1,8 @@
 # CredLink Mobile: the complete guide
 
+> **Current consent contract:** A linked credential's claim values are available in consent detail to its authenticated holder. Approvals send the exact selected field names. Requesters never receive the holder-only fields through that detail response. QR, biometric and push delivery still require device acceptance.
+
+
 This one file replaces the two documents you were given earlier. Nothing was removed. The earlier **mobile plan** is Appendix A and the earlier **"CredLink explained from zero"** guide is Appendix B, both unchanged except for a note at the top of each saying what is out of date.
 
 ## How to read this

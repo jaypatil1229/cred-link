@@ -1,3 +1,4 @@
+import { selectApprovedClaims } from './claim-disclosure.js';
 import crypto from 'crypto';
 import { supabaseAdmin } from '../config/supabase.js';
 import { env } from '../config/env.js';
@@ -370,6 +371,7 @@ export class TrustService {
       .from('trust_registry')
       .select('*, organization:organizations(id, name, code, domain, did, is_issuer, verification_status)')
       .eq('issuer_identifier', issuerDid)
+      .eq('organization_id', credRecord.issuer_org_id)
       .maybeSingle();
 
     if (!trustEntry || trustEntry.trust_status !== 'VERIFIED') {
@@ -438,11 +440,27 @@ export class TrustService {
       };
     }
 
-    // Step 5: Mode B — Bank/Hospital verification request with consent (only if consentId is provided)
-    let allowedClaims: Record<string, any> = verifiedVc.credentialSubject || {};
+    // Step 5: Mode B — Bank/Hospital verification request with consent (only if consentId is provided).
+    // Without a consent there is no authorization to release any claim: allowedClaims
+    // stays empty and the response carries only the credential summary and checks.
+    let allowedClaims: Record<string, any> = {};
     let consentSummary: any = null;
 
     if (input.consentId) {
+      if (!input.verifierOrgId) {
+        throw new AppError('verifierOrgId is required when verifying with a consent', 400);
+      }
+
+      const { data: membership } = await supabaseAdmin.from('organization_members')
+        .select('organization_id')
+        .eq('user_id', actor.id)
+        .eq('organization_id', input.verifierOrgId)
+        .eq('status', 'ACTIVE')
+        .maybeSingle();
+      if (!membership) {
+        throw new AppError('Active membership in the verifier organization is required', 403);
+      }
+
       const { data: consentRecord } = await supabaseAdmin
         .from('consents')
         .select('*')
@@ -461,12 +479,12 @@ export class TrustService {
         return { verified: false, verificationResult: 'REJECTED', reason: `consent status is ${consentRecord.status}` };
       }
 
-      if (consentRecord.expires_at && new Date(consentRecord.expires_at) < new Date()) {
+      if (consentRecord.expires_at && !(Date.parse(consentRecord.expires_at) > Date.now())) {
         return { verified: false, verificationResult: 'REJECTED', reason: 'consent expired' };
       }
 
       if (
-        consentRecord.citizen_id !== verifiedSubjectId &&
+        consentRecord.citizen_id !== verifiedSubjectId ||
         consentRecord.citizen_id !== credRecord.subject_id
       ) {
         return { verified: false, verificationResult: 'REJECTED', reason: 'consent citizen does not match credential subject' };
@@ -476,29 +494,26 @@ export class TrustService {
         return { verified: false, verificationResult: 'REJECTED', reason: 'consent is not authorized for this verifier organization' };
       }
 
-      // Three-way claim intersection: Verified VC claims ∩ Bank requested ∩ Student approved
-      const rawVerifiedClaims = verifiedVc.credentialSubject || {};
-      const requestedClaims: string[] = Array.isArray(consentRecord.requested_claims) ? consentRecord.requested_claims : [];
-      const approvedClaims: string[] = Array.isArray(consentRecord.approved_claims) ? consentRecord.approved_claims : [];
-
-      const filteredClaims: Record<string, any> = {};
-      for (const [key, value] of Object.entries(rawVerifiedClaims)) {
-        if (key === 'id' || key === 'canary') continue;
-        const isRequested = requestedClaims.includes(key) || requestedClaims.includes('all');
-        const isApproved = approvedClaims.includes(key) || approvedClaims.includes('all');
-        if (isRequested && isApproved) {
-          filteredClaims[key] = value;
-        }
+      if ((consentRecord.credential_id && consentRecord.credential_id !== credRecord.id) ||
+          (consentRecord.domain && consentRecord.domain !== 'all' && consentRecord.domain !== credRecord.domain)) {
+        return { verified: false, verificationResult: 'REJECTED', reason: 'consent does not cover this credential' };
       }
-      allowedClaims = filteredClaims;
 
-      // Atomic guarded consumption: APPROVED -> EXPIRED (respects consents_status_check in DB)
+      allowedClaims = selectApprovedClaims(
+        verifiedVc.credentialSubject, consentRecord.approved_claims, consentRecord.requested_claims,
+      );
+      if (Object.keys(allowedClaims).length === 0) {
+        return { verified: false, verificationResult: 'REJECTED', reason: 'consent covers no claims on this credential' };
+      }
+
+      // Atomic guarded transition: APPROVED -> EXPIRED (respects consents_status_check in DB).
+      // Only the row that is still APPROVED can transition, which prevents replay.
+      const consumedAt = new Date().toISOString();
       const { data: consumedConsent, error: consumeError } = await supabaseAdmin
         .from('consents')
         .update({
           status: 'EXPIRED',
-          expires_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+          updated_at: consumedAt,
         })
         .eq('id', input.consentId)
         .eq('status', 'APPROVED')
@@ -512,7 +527,7 @@ export class TrustService {
       consentSummary = {
         consentId: consentRecord.id,
         status: 'CONSUMED',
-        consumedAt: new Date().toISOString(),
+        consumedAt,
         purpose: consentRecord.purpose,
       };
     }

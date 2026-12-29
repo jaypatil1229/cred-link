@@ -80,7 +80,7 @@ export class ProfileController {
         return;
       }
 
-      const citizens = await profileService.listCitizens();
+      const citizens = await profileService.listCitizens(req.user);
 
       const response: ApiResponse = {
         success: true,

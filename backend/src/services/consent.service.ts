@@ -1,3 +1,4 @@
+import { selectApprovedClaims } from './claim-disclosure.js';
 import { supabaseAdmin } from '../config/supabase.js';
 import {
   RequestConsentInput,
@@ -15,7 +16,7 @@ export class ConsentService {
   /**
    * Helper to format consent DB records.
    */
-  private formatConsent(consent: any) {
+  private formatConsent(consent: any, ownerClaims?: Record<string, unknown>) {
     const citizenObj = Array.isArray(consent.citizen) ? consent.citizen[0] : consent.citizen;
     const credObj = Array.isArray(consent.credential) ? consent.credential[0] : consent.credential;
     const reqOrg = Array.isArray(consent.requesting_org) ? consent.requesting_org[0] : consent.requesting_org;
@@ -30,16 +31,16 @@ export class ConsentService {
         ? { id: reqOrg.id, name: reqOrg.name, code: reqOrg.code }
         : null,
       credentialId: consent.credential_id || null,
+      // Only an owner-authorized detail read supplies claim values.
       credential: credObj
         ? {
             id: credObj.id,
             title: credObj.title,
             credentialType: credObj.credential_type,
             status: credObj.status,
-            claims: credObj.claims,
             domain: credObj.domain,
             issuanceDate: credObj.issuance_date,
-            issuerSignature: credObj.issuer_signature,
+            ...(ownerClaims === undefined ? {} : { claims: ownerClaims }),
           }
         : null,
       domain: consent.domain,
@@ -60,28 +61,14 @@ export class ConsentService {
    */
   async batchRequestConsent(actor: AuthUser, input: BatchRequestConsentInput) {
     const { citizenEmails, documentTypes, requestedClaims, purpose, domain, expiresAt } = input;
-    let requestingOrgId = input.requestingOrgId;
-
-    if (actor.role !== 'ADMIN') {
-      if (!actor.organizationId) {
-        throw new AppError('Forbidden. Actor has no active organization membership.', 403);
-      }
-      requestingOrgId = actor.organizationId;
-    } else {
-      if (!requestingOrgId) {
-        requestingOrgId = actor.organizationId || '40f481fc-4c6e-483d-901c-8ddbb35052cc';
-      }
-    }
-
+    const requestingOrgId = await this.resolveRequestingOrganization(actor, input.requestingOrgId);
     const { data: org } = await supabaseAdmin
       .from('organizations')
       .select('id, name, code')
       .eq('id', requestingOrgId)
-      .maybeSingle();
+      .single();
 
-    if (!org) {
-      throw new AppError('Requesting organization not found', 404);
-    }
+    if (!org) throw new AppError('Requesting organization not found', 404);
 
     const combinedClaims = Array.from(new Set([...(requestedClaims || []), ...(documentTypes || [])]));
     const results = [];
@@ -92,7 +79,9 @@ export class ConsentService {
       const { data: profile } = await supabaseAdmin
         .from('profiles')
         .select('id, email, full_name')
-        .ilike('email', cleanEmail)
+        .eq('email', cleanEmail)
+        .eq('role', 'CITIZEN')
+        .eq('account_status', 'ACTIVE')
         .maybeSingle();
 
       if (!profile) {
@@ -187,46 +176,34 @@ export class ConsentService {
   /**
    * An organization member requests consent from a citizen.
    */
-  async requestConsent(actor: AuthUser, input: RequestConsentInput) {
-    let { citizenId, requestingOrgId, credentialId, domain, purpose, requestedClaims, expiresAt } = input;
-
-    // Security: Derive & validate requesting organization from authenticated membership
-    if (actor.role !== 'ADMIN') {
-      if (!actor.organizationId) {
-        throw new AppError('Forbidden. Actor has no active organization membership.', 403);
-      }
-      if (requestingOrgId && requestingOrgId !== actor.organizationId) {
-        throw new AppError('Forbidden. Supplied requestingOrgId does not match authenticated user organization membership.', 403);
-      }
-      requestingOrgId = actor.organizationId;
-
-      const { data: member } = await supabaseAdmin
-        .from('organization_members')
-        .select('status')
-        .eq('organization_id', requestingOrgId)
-        .eq('user_id', actor.id)
-        .maybeSingle();
-
-      if (!member || member.status !== 'ACTIVE') {
-        throw new AppError('Forbidden. You must be an active member of the requesting organization to request consent.', 403);
-      }
-    } else {
-      const { data: org, error: orgErr } = await supabaseAdmin
-        .from('organizations')
-        .select('id')
-        .eq('id', requestingOrgId)
-        .maybeSingle();
-
-      if (orgErr || !org) {
-        throw new AppError('Requesting organization not found', 404);
-      }
+  private async resolveRequestingOrganization(actor: AuthUser, suppliedId?: string) {
+    const orgId = actor.role === 'ADMIN' ? suppliedId ?? actor.organizationId : actor.organizationId;
+    if (!orgId || (suppliedId && suppliedId !== orgId)) {
+      throw new AppError('An authorized requesting organization is required.', 403);
     }
+
+    const { data: organization } = await supabaseAdmin.from('organizations')
+      .select('verification_status')
+      .eq('id', orgId)
+      .maybeSingle();
+
+    if (organization?.verification_status !== 'APPROVED') {
+      throw new AppError('The requesting organization must be approved.', 403);
+    }
+    return orgId;
+  }
+
+  async requestConsent(actor: AuthUser, input: RequestConsentInput) {
+    const { citizenId, credentialId, domain, purpose, requestedClaims, expiresAt } = input;
+    const requestingOrgId = await this.resolveRequestingOrganization(actor, input.requestingOrgId);
 
     // 2. Verify target citizen profile exists
     const { data: citizenProfile } = await supabaseAdmin
       .from('profiles')
       .select('id')
       .eq('id', citizenId)
+      .eq('role', 'CITIZEN')
+      .eq('account_status', 'ACTIVE')
       .maybeSingle();
 
     if (!citizenProfile) {
@@ -260,7 +237,7 @@ export class ConsentService {
         status: 'PENDING',
         expires_at: expiresAt || null,
       })
-      .select('*, requesting_org:organizations(id, name, code), citizen:profiles(id, full_name, email), credential:credentials(id, title, credential_type, status, claims, domain, issuance_date, issuer_signature, qr_payload)')
+      .select('*, requesting_org:organizations(id, name, code), citizen:profiles(id, full_name, email), credential:credentials(id, title, credential_type, status, domain, issuance_date)')
       .single();
 
     if (insertError || !newConsent) {
@@ -389,7 +366,7 @@ export class ConsentService {
     }
 
     // Only citizen owner can respond
-    if (consent.citizen_id !== actor.id && actor.role !== 'ADMIN') {
+    if (consent.citizen_id !== actor.id) {
       throw new AppError('Forbidden. Only the citizen subject can respond to this consent request.', 403);
     }
 
@@ -399,9 +376,34 @@ export class ConsentService {
 
     const newStatus = input.action === 'APPROVE' ? 'APPROVED' : 'DENIED';
     const grantedAt = input.action === 'APPROVE' ? new Date().toISOString() : null;
-    const finalApprovedClaims = input.action === 'APPROVE'
-      ? (input.approvedClaims && input.approvedClaims.length > 0 ? input.approvedClaims : consent.requested_claims)
-      : [];
+    const now = new Date().toISOString();
+    const expiresAt = input.expiresAt ?? consent.expires_at;
+    if (consent.expires_at && !(Date.parse(consent.expires_at) > Date.parse(now))) {
+      throw new AppError('This consent request has expired.', 409);
+    }
+    if (newStatus === 'APPROVED' && expiresAt && !(Date.parse(expiresAt) > Date.parse(now))) {
+      throw new AppError('Approval expiry must be in the future.', 400);
+    }
+
+    let finalApprovedClaims: string[] = [];
+    if (newStatus === 'APPROVED') {
+      let credentials = supabaseAdmin.from('credentials').select('claims')
+        .eq('subject_id', actor.id).eq('status', 'VALID')
+        .or(`expiration_date.is.null,expiration_date.gt.${now}`);
+      if (consent.credential_id) credentials = credentials.eq('id', consent.credential_id);
+      if (consent.domain && consent.domain !== 'all') credentials = credentials.eq('domain', consent.domain);
+      const { data, error: claimsError } = await credentials;
+      if (claimsError) throw new AppError('Could not validate credential claims.', 503);
+
+      const selected = [...new Set(input.approvedClaims ?? [])];
+      const matches = new Set((data ?? []).flatMap(({ claims }) =>
+        Object.keys(selectApprovedClaims(claims, selected, consent.requested_claims)),
+      ));
+      if (!selected.length || matches.size !== selected.length) {
+        throw new AppError('Select at least one available claim from the request.', 400);
+      }
+      finalApprovedClaims = selected;
+    }
 
     const { data: updatedConsent, error: updateError } = await supabaseAdmin
       .from('consents')
@@ -409,10 +411,13 @@ export class ConsentService {
         status: newStatus,
         granted_at: grantedAt,
         approved_claims: finalApprovedClaims,
-        expires_at: input.expiresAt || consent.expires_at,
+        expires_at: expiresAt,
       })
       .eq('id', consentId)
-      .select('*, requesting_org:organizations(id, name, code), citizen:profiles(id, full_name, email), credential:credentials(id, title, credential_type, status, claims, domain, issuance_date, issuer_signature, qr_payload)')
+      .eq('citizen_id', actor.id)
+      .eq('status', 'PENDING')
+      .or(`expires_at.is.null,expires_at.gt.${now}`)
+      .select('*, requesting_org:organizations(id, name, code), citizen:profiles(id, full_name, email), credential:credentials(id, title, credential_type, status, domain, issuance_date)')
       .single();
 
     if (updateError || !updatedConsent) {
@@ -518,7 +523,7 @@ export class ConsentService {
 
     let queryBuilder = supabaseAdmin
       .from('consents')
-      .select('*, requesting_org:organizations(id, name, code), citizen:profiles(id, full_name, email), credential:credentials(id, title, credential_type, status, claims, domain, issuance_date, issuer_signature, qr_payload)', { count: 'exact' });
+      .select('*, requesting_org:organizations(id, name, code), citizen:profiles(id, full_name, email), credential:credentials(id, title, credential_type, status, domain, issuance_date)', { count: 'exact' });
 
     // Authorization scoping
     if (actor.role !== 'ADMIN') {
@@ -582,7 +587,7 @@ export class ConsentService {
 
     const { data: consent, error } = await supabaseAdmin
       .from('consents')
-      .select('*, requesting_org:organizations(id, name, code)')
+      .select('*, requesting_org:organizations(id, name, code), credential:credentials(id, title, credential_type, status, domain, issuance_date)')
       .eq('id', id)
       .maybeSingle();
 
@@ -605,7 +610,18 @@ export class ConsentService {
       }
     }
 
-    return this.formatConsent(consent);
+    let ownerClaims: Record<string, unknown> | undefined;
+    if (consent.citizen_id === actor.id && consent.credential_id) {
+      const { data: ownedCredential, error: credentialError } = await supabaseAdmin
+        .from('credentials').select('claims')
+        .eq('id', consent.credential_id).eq('subject_id', actor.id).maybeSingle();
+      if (credentialError) throw new AppError('Could not load credential claims.', 503);
+      const claims = ownedCredential?.claims;
+      if (claims && typeof claims === 'object' && !Array.isArray(claims)) {
+        ownerClaims = selectApprovedClaims(claims, Object.keys(claims));
+      }
+    }
+    return this.formatConsent(consent, ownerClaims);
   }
 
   /**
@@ -665,22 +681,13 @@ export class ConsentService {
       throw new AppError('Forbidden. Approved consent has expired or does not cover this credential domain.', 403);
     }
 
-    // 4. Selective Disclosure: Filter claims based on approved_claims
-    const rawClaims = cred.claims || {};
-    let sharedClaims: any = {};
+    // 4. Selective Disclosure: only claims the citizen explicitly approved.
+    // Fail closed: never widen to the full claim set when the approved list is
+    // empty or names keys the record does not have.
+    const sharedClaims = selectApprovedClaims(cred.claims, validConsent.approved_claims, validConsent.requested_claims);
 
-    if (Array.isArray(validConsent.approved_claims) && validConsent.approved_claims.length > 0) {
-      for (const key of validConsent.approved_claims) {
-        if (key in rawClaims) {
-          sharedClaims[key] = rawClaims[key];
-        }
-      }
-      // If approved_claims had keys that didn't match directly (e.g. ['all'] or empty match fallback)
-      if (Object.keys(sharedClaims).length === 0) {
-        sharedClaims = rawClaims;
-      }
-    } else {
-      sharedClaims = rawClaims;
+    if (Object.keys(sharedClaims).length === 0) {
+      throw new AppError('Forbidden. The approved consent covers no claims on this credential.', 403);
     }
 
     // 5. Audit log access
