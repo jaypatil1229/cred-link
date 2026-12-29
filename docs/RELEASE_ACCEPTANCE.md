@@ -43,3 +43,7 @@ Run `qamy8yn0co` created the following through the API. No existing records were
 | Pending institution | `fc3568b7-df01-4fd8-98a8-f531e948cf20` |
 
 Organization onboarding also creates an active membership for the synthetic institution user. No production migration, hosting configuration change or manual deployment was performed.
+
+### Follow-up role-based database regression
+
+`backend/tests/security-boundary.sql` passed against disposable PostgreSQL 18 with Supabase-style roles, grants and an `auth.uid()` stub. The holder and issuer retained credential access, the requester could read the consent but could not read the raw credential even with approved consent, and an unrelated citizen could read neither. Direct privileged writes were denied to authenticated clients. The service role retained read and write access. The fixture records were rolled back. This does not verify the grants on deployed Supabase.
