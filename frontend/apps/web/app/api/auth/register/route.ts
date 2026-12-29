@@ -5,6 +5,7 @@ import { newCsrfToken, setCsrfCookie, setRefreshCookie, setSessionCookie } from 
 import { normalizeUser } from '@/lib/data/normalize';
 import type { AccountRole } from '@/lib/types';
 
+export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
 /**

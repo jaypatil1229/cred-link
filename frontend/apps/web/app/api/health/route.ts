@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 
 import { backendBaseUrl } from '@/lib/server/backend';
 
+export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
 /** GET /api/health — public pass-through to the backend health check (unwrapped shape). */

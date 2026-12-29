@@ -11,6 +11,7 @@ import {
 } from '@/lib/server/session';
 import { refreshFromCookie } from '@/lib/server/refresh-from-cookie';
 
+export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
 /**
