@@ -7,7 +7,8 @@ const appRoot = path.dirname(fileURLToPath(import.meta.url));
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  outputFileTracingRoot: path.resolve(appRoot, '../..'),
+  outputFileTracingRoot: path.resolve(appRoot, '../../..'),
+  outputFileTracingIncludes: { '/*': ['./node_modules/next/dist/compiled/source-map/**/*'] },
   experimental: {
     optimizePackageImports: ["lucide-react", "framer-motion"],
   },
