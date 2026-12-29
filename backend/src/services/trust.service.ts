@@ -371,6 +371,7 @@ export class TrustService {
       .from('trust_registry')
       .select('*, organization:organizations(id, name, code, domain, did, is_issuer, verification_status)')
       .eq('issuer_identifier', issuerDid)
+      .eq('organization_id', credRecord.issuer_org_id)
       .maybeSingle();
 
     if (!trustEntry || trustEntry.trust_status !== 'VERIFIED') {
@@ -483,7 +484,7 @@ export class TrustService {
       }
 
       if (
-        consentRecord.citizen_id !== verifiedSubjectId &&
+        consentRecord.citizen_id !== verifiedSubjectId ||
         consentRecord.citizen_id !== credRecord.subject_id
       ) {
         return { verified: false, verificationResult: 'REJECTED', reason: 'consent citizen does not match credential subject' };

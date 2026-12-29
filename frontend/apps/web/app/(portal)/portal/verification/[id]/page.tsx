@@ -88,11 +88,16 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
     mode === 'live' &&
     consent.status === 'PENDING' &&
     Boolean(actor && (isRequester || isAdmin || !isCitizen) && actor.userId !== consent.citizenId);
-  const canDecide = (isCitizen && consent.citizenId === actor?.userId) || isAdmin;
+  const canDecide = consent.citizenId === actor?.userId;
   const canVerify = (isRequester || isAdmin) && consent.status === 'APPROVED' && Boolean(consent.credentialId);
   const canReadClaimValues = consent.status === 'APPROVED' || Boolean(consent.consumedAt) || canDecide;
 
-  const [selected, setSelected] = useState<Set<string>>(new Set(consent.requestedClaims));
+  const selectableKeys = useMemo(() => {
+    const available = new Set(claimEntries(credential?.claims).map(({ key }) => key));
+    if (consent.requestedClaims.includes('all')) return Array.from(available);
+    return consent.requestedClaims.filter((key) => !consent.credentialId || available.has(key));
+  }, [consent.credentialId, consent.requestedClaims, credential]);
+  const [selected, setSelected] = useState(() => new Set(selectableKeys));
   const [expiryDays, setExpiryDays] = useState('30');
   const [busy, setBusy] = useState(false);
   const [verification, setVerification] = useState<VerificationCheck | null>(null);
@@ -100,8 +105,8 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
   const [confirmRevoke, setConfirmRevoke] = useState(false);
 
   useEffect(() => {
-    setSelected(new Set(consent.requestedClaims));
-  }, [consent.id, consent.requestedClaims]);
+    setSelected(new Set(selectableKeys));
+  }, [consent.id, selectableKeys]);
 
   const claimEntriesForRecord = useMemo(() => {
     if (credential && canReadClaimValues) return claimEntries(credential.claims);
@@ -281,11 +286,12 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
                   ? 'Every claim starts selected. Clear the ones you do not want to share.'
                   : 'The intersection of what was signed, requested, and approved.'
               }
-              action={canDecide && consent.status === 'PENDING' ? <span className="tabular text-micro text-ink-500">{selected.size} of {consent.requestedClaims.length} selected</span> : null}
+              action={canDecide && consent.status === 'PENDING' ? <span className="tabular text-micro text-ink-500">{selected.size} of {selectableKeys.length} selected</span> : null}
             />
             {canDecide && consent.status === 'PENDING' ? (
               <ul className="divide-y divide-line-200">
-                {consent.requestedClaims.map((key) => (
+                {selectableKeys.length === 0 ? <li className="px-5 py-3 text-ui text-ink-600">No available claims can be approved for this request.</li> : null}
+                {selectableKeys.map((key) => (
                   <li key={key}>
                     <label className="flex cursor-pointer items-start gap-3 px-5 py-3 transition-colors hover:bg-paper-50">
                       <Checkbox checked={selected.has(key)} onChange={() => toggleClaim(key)} className="mt-0.5" />
@@ -337,11 +343,11 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
                 </Field>
                 <div className="flex flex-col gap-2">
                   <Button onClick={() => decide('APPROVE', Array.from(selected))} disabled={busy || selected.size === 0} icon={<Check aria-hidden className="size-4" />}>
-                    {selected.size === consent.requestedClaims.length ? 'Approve all claims' : `Approve ${selected.size} claim${selected.size === 1 ? '' : 's'}`}
+                    {selected.size === selectableKeys.length ? 'Approve all claims' : `Approve ${selected.size} claim${selected.size === 1 ? '' : 's'}`}
                   </Button>
-                  {selected.size < consent.requestedClaims.length ? (
-                    <Button variant="secondary" onClick={() => setSelected(new Set(consent.requestedClaims))} disabled={busy}>
-                      Select all {consent.requestedClaims.length} claims
+                  {selected.size < selectableKeys.length ? (
+                    <Button variant="secondary" onClick={() => setSelected(new Set(selectableKeys))} disabled={busy}>
+                      Select all {selectableKeys.length} claims
                     </Button>
                   ) : null}
                   <Button variant="tertiary" onClick={() => setConfirmDecline(true)} disabled={busy} icon={<X aria-hidden className="size-4" />}>

@@ -70,17 +70,18 @@ function Workspace({ consent, onChanged }: { consent: ConsentRecord; onChanged: 
 
   const orgName = consent.requestingOrg?.name ?? 'A requester';
   const asksForAll = consent.requestedClaims.includes('all');
-  const requestedKeys = consent.requestedClaims.filter((c) => c !== 'all');
-  const noFieldList = requestedKeys.length === 0 && !asksForAll;
+  const values = useMemo(() => new Map(claimsToEntries(consent.credential?.claims).map((e) => [e.key, e.value])), [consent.credential]);
+  const requestedKeys = useMemo(() => asksForAll
+    ? Array.from(values.keys())
+    : consent.requestedClaims.filter((key) => !consent.credential || values.has(key)),
+  [asksForAll, consent.credential, consent.requestedClaims, values]);
+  const noFieldList = requestedKeys.length === 0;
   const isPending = consent.status === 'PENDING';
   const isApproved = consent.status === 'APPROVED';
 
   useEffect(() => {
     if (isPending) setSelected(requestedKeys);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [consent.id, consent.status]);
-
-  const values = useMemo(() => new Map(claimsToEntries(consent.credential?.claims).map((e) => [e.key, e.value])), [consent.credential]);
+  }, [consent.id, isPending, requestedKeys]);
 
   const timeline: TimelineItem[] = useMemo(() => {
     const items: TimelineItem[] = [
@@ -119,9 +120,7 @@ function Workspace({ consent, onChanged }: { consent: ConsentRecord; onChanged: 
   }
 
   async function approve() {
-    const canPickFields = !noFieldList && !asksForAll;
-    // The backend treats an EMPTY list as "everything requested", so never send an empty one.
-    if (canPickFields && selected.length === 0) {
+    if (selected.length === 0) {
       notice('Select at least one claim', 'Choose what you are happy to share, or decline the request.');
       return;
     }
@@ -132,7 +131,7 @@ function Workspace({ consent, onChanged }: { consent: ConsentRecord; onChanged: 
     setBusy('approve');
     try {
       const expiresAt = new Date(Date.now() + expiryDays * 86_400_000).toISOString();
-      await call(() => api.respondConsent(consent.id, 'APPROVE', canPickFields ? selected : undefined, expiresAt));
+      await call(() => api.respondConsent(consent.id, 'APPROVE', selected, expiresAt));
       await done(`${orgName} can now read exactly what you approved. You can withdraw this at any time.`);
     } catch (err) {
       notice('Could not approve', errorMessage(err));
@@ -171,7 +170,7 @@ function Workspace({ consent, onChanged }: { consent: ConsentRecord; onChanged: 
     }
   }
 
-  const approveLabel = noFieldList || asksForAll ? 'Approve sharing' : selected.length === requestedKeys.length ? 'Approve all claims' : `Approve ${selected.length} claim${selected.length === 1 ? '' : 's'}`;
+  const approveLabel = selected.length > 0 && selected.length === requestedKeys.length ? 'Approve all claims' : `Approve ${selected.length} claim${selected.length === 1 ? '' : 's'}`;
 
   return (
     <Screen edges={[]}>
@@ -235,7 +234,7 @@ function Workspace({ consent, onChanged }: { consent: ConsentRecord; onChanged: 
                 })}
               </View>
             </View>
-            <Button label={approveLabel} icon={<Check size={18} color={colors.white} strokeWidth={2.4} />} onPress={approve} loading={busy === 'approve'} disabled={busy !== null || (!noFieldList && !asksForAll && selected.length === 0)} />
+            <Button label={approveLabel} icon={<Check size={18} color={colors.white} strokeWidth={2.4} />} onPress={approve} loading={busy === 'approve'} disabled={busy !== null || selected.length === 0} />
             <Button label="Decline the request" variant="tertiary" icon={<X size={17} color={colors.ink800} />} onPress={decline} loading={busy === 'decline'} disabled={busy !== null} />
             <Banner tone="neutral" icon={<Fingerprint size={17} color={colors.ink600} />}>
               {`Approving asks for your ${method}. It lets this organization read exactly the claims you keep selected, not the whole record, and you can withdraw it later.`}

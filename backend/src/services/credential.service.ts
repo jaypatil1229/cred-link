@@ -158,11 +158,20 @@ export class CredentialService {
     const tempId = crypto.randomUUID();
     const issuanceDate = new Date().toISOString();
     const credentialIdUri = `urn:uuid:${tempId}`;
-    // Only use the org's DID if it's a real Veramo-managed did:key: DID.
-    // Fake did:credlink: DIDs are not managed by this agent — fall back to the persistent issuer DID.
-    const effectiveIssuerDid = (issuerOrg.did && issuerOrg.did.startsWith('did:key:'))
-      ? issuerOrg.did
-      : getIssuerDid();
+    const effectiveIssuerDid = getIssuerDid();
+    if (issuerOrg.did !== effectiveIssuerDid) {
+      throw new AppError('No configured signing identity belongs to this issuer organization.', 409);
+    }
+
+    const { data: issuerTrust } = await supabaseAdmin.from('trust_registry')
+      .select('verification_metadata')
+      .eq('organization_id', issuerOrgId)
+      .eq('issuer_identifier', effectiveIssuerDid)
+      .eq('trust_status', 'VERIFIED')
+      .maybeSingle();
+    if (issuerTrust?.verification_metadata?.accredited_for !== domain) {
+      throw new AppError('The configured issuer is not accredited for this credential domain.', 403);
+    }
 
     const studentProfileId = subjectProfile.id;
     const credentialSubject: Record<string, any> = {
@@ -734,6 +743,7 @@ export class CredentialService {
       .from('trust_registry')
       .select('*, organization:organizations(id, name, code, domain, did, is_issuer, verification_status)')
       .eq('issuer_identifier', issuerDid)
+      .eq('organization_id', credRecord.issuer_org_id)
       .maybeSingle();
 
     if (!trustEntry || trustEntry.trust_status !== 'VERIFIED') {

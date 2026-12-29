@@ -28,10 +28,20 @@ app.use(
   })
 );
 
-// CORS configuration allowing all authorized client origins, PWAs, Vercel deployments, and mobile apps
+const allowedOrigins = new Set(
+  [env.FRONTEND_URL, ...(process.env.CORS_ALLOWED_ORIGINS ?? '').split(',')]
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+);
+
+// Native clients and same-origin server proxy requests do not need CORS headers.
 app.use(
   cors({
-    origin: true, // Reflects the request origin, allowing PWA, localhost, Vercel, and custom domains
+    origin(origin, callback) {
+      const localDevelopment = env.NODE_ENV === 'development' &&
+        Boolean(origin && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin));
+      callback(null, Boolean(origin && (allowedOrigins.has(origin) || localDevelopment)));
+    },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With', 'Origin'],
