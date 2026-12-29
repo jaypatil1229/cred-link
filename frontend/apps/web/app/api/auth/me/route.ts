@@ -5,6 +5,7 @@ import { refreshFromCookie } from '@/lib/server/refresh-from-cookie';
 import { REFRESH_COOKIE, SESSION_COOKIE, clearSessionCookies, setSessionCookie, setRefreshCookie } from '@/lib/server/session';
 import { normalizeMembership, normalizeUser } from '@/lib/data/normalize';
 
+export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
 /** GET /api/auth/me — resolve the current session from the HttpOnly cookie. */

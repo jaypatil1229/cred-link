@@ -8,7 +8,14 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   outputFileTracingRoot: path.resolve(appRoot, '../../..'),
-  outputFileTracingIncludes: { '/*': ['./node_modules/next/dist/compiled/source-map/**/*'] },
+  async rewrites() {
+    return {
+      afterFiles: ['credentials', 'verification', 'issuers'].map((area) => ({
+        source: '/portal/' + area + '/:detailId',
+        destination: '/portal/' + area + '/detail',
+      })),
+    };
+  },
   experimental: {
     optimizePackageImports: ["lucide-react", "framer-motion"],
   },

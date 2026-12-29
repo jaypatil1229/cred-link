@@ -2,7 +2,7 @@
 
 import { ArrowLeft, Ban, Building2, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { DetailRoute } from '@/components/portal/detail-route';
 
 import { ListRow, ListRowGroup } from '@/components/portal/list-row';
 import { ErrorBlock, LoadingBlock, NoticeRow, PageBody, StatRow, StatTile } from '@/components/portal/parts';
@@ -17,8 +17,10 @@ import { useQuery } from '@/lib/demo/use-query';
 import { credentialStatusLabel, credentialStatusTone, formatDate, formatRelative, orgStatusLabel, orgStatusTone } from '@/lib/format';
 
 export default function IssuerDetailPage() {
-  const params = useParams<{ id: string }>();
-  const id = params?.id ?? '';
+  return <DetailRoute>{(id) => <Detail key={id} id={id} />}</DetailRoute>;
+}
+
+function Detail({ id }: { id: string }) {
   const client = useDataClient();
   const { profile } = useDemo();
 

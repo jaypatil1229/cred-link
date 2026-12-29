@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { backendBaseUrl, isSameOrigin, readJson, timestamp } from '@/lib/server/backend';
 import { REFRESH_COOKIE, clearSessionCookies, setRefreshCookie, setSessionCookie } from '@/lib/server/session';
 
+export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
 interface RefreshPayload {

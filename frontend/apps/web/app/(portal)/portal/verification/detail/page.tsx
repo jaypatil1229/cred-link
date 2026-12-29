@@ -2,7 +2,7 @@
 
 import { ArrowLeft, BadgeCheck, Ban, Check, FileKey2, Fingerprint, Inbox, Lock, ScrollText, ShieldCheck, X } from 'lucide-react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { DetailRoute } from '@/components/portal/detail-route';
 import { useEffect, useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 
@@ -24,8 +24,10 @@ import { claimEntries, claimLabel } from '@/lib/claims';
 import type { ApiResponse, ConsentRecord, CredentialRecord, SharedAccessResult, VerificationCheck } from '@/lib/types';
 
 export default function VerificationDetailPage() {
-  const params = useParams<{ id: string }>();
-  const id = params?.id ?? '';
+  return <DetailRoute>{(id) => <Detail key={id} id={id} />}</DetailRoute>;
+}
+
+function Detail({ id }: { id: string }) {
   const client = useDataClient();
   const query = useQuery(() => client.getConsent(id), [id]);
 

@@ -2,7 +2,7 @@
 
 import { ArrowLeft, Ban, FileSignature, KeyRound, ShieldCheck, Stamp } from 'lucide-react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { DetailRoute } from '@/components/portal/detail-route';
 import { useMemo, useState } from 'react';
 
 import { ListRow, ListRowGroup } from '@/components/portal/list-row';
@@ -40,8 +40,10 @@ import {
 import { claimEntries } from '@/lib/claims';
 
 export default function CredentialDetailPage() {
-  const params = useParams<{ id: string }>();
-  const id = params?.id ?? '';
+  return <DetailRoute>{(id) => <Detail key={id} id={id} />}</DetailRoute>;
+}
+
+function Detail({ id }: { id: string }) {
   const client = useDataClient();
   const { actor, organization } = useDemo();
   const toast = useToast();

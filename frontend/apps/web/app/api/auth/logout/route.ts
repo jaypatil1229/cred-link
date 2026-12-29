@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { backendBaseUrl, isSameOrigin, timestamp } from '@/lib/server/backend';
 import { SESSION_COOKIE, clearSessionCookies } from '@/lib/server/session';
 
+export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
 /** POST /api/auth/logout — revoke the backend session best-effort, then clear cookies. */

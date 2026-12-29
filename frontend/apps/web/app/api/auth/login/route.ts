@@ -4,6 +4,7 @@ import { backendBaseUrl, isSameOrigin, readJson, timestamp } from '@/lib/server/
 import { clearSessionCookies, newCsrfToken, setCsrfCookie, setRefreshCookie, setSessionCookie } from '@/lib/server/session';
 import { normalizeMembership, normalizeUser } from '@/lib/data/normalize';
 
+export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
 /** POST /api/auth/login — authenticate, set the HttpOnly session cookie, never return a token. */
