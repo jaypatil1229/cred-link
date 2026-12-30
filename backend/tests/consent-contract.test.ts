@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { test } from 'node:test';
 
-test('consent service returns owner values and requires an explicit valid approval', async () => {
+test('consent service protects owner values, validates approvals and records batch audit events', async () => {
   const consentId = '10000000-0000-4000-8000-000000000001';
   const consent = {
     id: consentId, citizen_id: 'owner', requesting_org_id: 'requester-org',
@@ -14,6 +14,8 @@ test('consent service returns owner values and requires an explicit valid approv
   const claims = { degree: 'Example degree', grade: 'Example grade', _internal: 'private' };
   let credentialReads = 0;
   let approvals = 0;
+  const auditEvents: { event_type: string; target_resource_id: string }[] = [];
+  const batchConsentId = '10000000-0000-4000-8000-000000000002';
   const db = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const json = (value: unknown) => {
@@ -28,6 +30,26 @@ test('consent service returns owner values and requires an explicit valid approv
     if (url.pathname.endsWith('/organization_members')) {
       assert.equal(url.searchParams.get('organization_id'), 'eq.requester-org');
       return json(url.searchParams.get('user_id') === 'eq.requester' ? [{ status: 'ACTIVE' }] : []);
+    }
+    if (url.pathname.endsWith('/organizations')) {
+      const organization = { id: 'requester-org', name: 'Example Bank', verification_status: 'APPROVED' };
+      return json(req.headers.accept === 'application/vnd.pgrst.object+json' ? organization : [organization]);
+    }
+    if (url.pathname.endsWith('/profiles')) {
+      return json([{ id: 'owner', email: 'owner@example.test', full_name: 'Example holder' }]);
+    }
+    if (url.pathname.endsWith('/push_tokens')) return json([]);
+    if (url.pathname.endsWith('/audit_logs') && req.method === 'POST') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      auditEvents.push(JSON.parse(Buffer.concat(chunks).toString()));
+      return json(null);
+    }
+    if (url.pathname.endsWith('/consents') && req.method === 'POST') {
+      return json({ ...consent, id: batchConsentId, credential_id: null, credential: null });
+    }
+    if (url.pathname.endsWith('/consents') && url.searchParams.has('requesting_org_id')) {
+      return json([]);
     }
     if (url.pathname.endsWith('/consents') && req.method === 'PATCH') {
       assert.equal(url.searchParams.get('status'), 'eq.PENDING');
@@ -73,6 +95,17 @@ test('consent service returns owner values and requires an explicit valid approv
     const approved = await service.respondConsent(actor('owner'), consentId, { action: 'APPROVE', approvedClaims: ['degree'] });
     assert.deepEqual(approved.approvedClaims, ['degree']);
     assert.equal(approvals, 1);
+
+    const batch = await service.batchRequestConsent(
+      { ...actor('requester', 'BANK'), organizationId: 'requester-org' },
+      {
+        citizenEmails: ['owner@example.test'], domain: 'education', purpose: 'Synthetic test',
+        requestedClaims: ['degree'], documentTypes: [],
+      },
+    );
+    assert.equal(batch.totalDispatched, 1);
+    const batchAudit = auditEvents.find((event) => event.target_resource_id === batchConsentId);
+    assert.equal(batchAudit?.event_type, 'VERIFICATION_REQUESTED');
   } finally {
     db.close();
   }

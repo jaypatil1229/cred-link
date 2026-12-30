@@ -140,16 +140,19 @@ export class ConsentService {
 
       // Audit log
       try {
-        await supabaseAdmin.from('audit_logs').insert({
+        const { error: auditError } = await supabaseAdmin.from('audit_logs').insert({
           actor_id: actor.id,
           organization_id: requestingOrgId,
-          event_type: 'CONSENT_REQUESTED',
+          event_type: 'VERIFICATION_REQUESTED',
           action: `Requested document verification from citizen ${profile.full_name} (${cleanEmail})`,
           domain: domain || 'all',
           outcome: 'SUCCESS',
           target_resource_id: newConsent.id,
           metadata: { citizenEmail: cleanEmail, requestedClaims: combinedClaims, purpose },
         });
+        if (auditError) {
+          console.error('[ConsentService] Batch audit log warning:', auditError.message);
+        }
       } catch (auditErr) {
         console.error('[ConsentService] Batch audit log warning:', auditErr);
       }
