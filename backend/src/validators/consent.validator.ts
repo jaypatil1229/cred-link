@@ -79,6 +79,7 @@ export const getConsentsQuerySchema = z.object({
 
 export const shareCredentialSchema = z
   .object({
+    consentId: z.string().uuid(),
     credentialId: z.string().uuid(),
     requestingOrgId: z.string().uuid(),
   })

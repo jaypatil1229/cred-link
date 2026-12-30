@@ -303,15 +303,17 @@ export function createLiveDataClient(): DataClient {
       return remap(await apiFetch<unknown>(`/api/proxy/consents/${encodeURIComponent(id)}/revoke`, { method: 'POST' }), normalizeConsent);
     },
 
-    async accessSharedCredential(input: { credentialId: string }) {
-      const body = {
-        credentialId: input.credentialId,
-        requestingOrgId: liveActor?.organizationId ?? undefined,
-      };
-      return remap(
-        await apiFetch<unknown>('/api/proxy/consents/share-access', { method: 'POST', body }),
-        (raw) => normalizeSharedAccess(raw as Record<string, unknown>, liveActor?.organizationId ?? ''),
-      );
+    async accessSharedCredential(input) {
+      const response = await apiFetch<Record<string, unknown>>('/api/proxy/consents/share-access', { method: 'POST', body: input });
+      if (!response.success) return { ...response, data: undefined };
+      if (!response.data) {
+        return { success: false, error: 'The service did not return a disclosure.', timestamp: response.timestamp };
+      }
+      const shared = normalizeSharedAccess(response.data);
+      if (shared.consentId !== input.consentId || shared.credentialId !== input.credentialId || shared.requestingOrgId !== input.requestingOrgId) {
+        return { success: false, error: 'The disclosure response did not match this request.', timestamp: response.timestamp };
+      }
+      return { ...response, data: shared };
     },
 
     async verifyCredential(input: VerifyInput) {

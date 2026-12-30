@@ -232,6 +232,7 @@ export class ConsentController {
    * Access shared credential data under active citizen consent (selective disclosure).
    */
   async accessSharedCredential(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+    res.set('Cache-Control', 'private, no-store');
     try {
       if (!req.user) {
         res.status(401).json({

@@ -4,8 +4,8 @@ import { initIssuerAgent } from './veramo/issuer.js';
 
 async function startServer() {
   try {
-    // Initialize persistent NIT Veramo issuer & canary check
-    await initIssuerAgent();
+    // Load the signing key and run the in-memory canary without changing issuer records.
+    await initIssuerAgent({ syncDatabase: false });
 
     const server = app.listen(env.PORT, () => {
       console.log(`==================================================`);

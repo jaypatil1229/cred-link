@@ -220,7 +220,7 @@ export interface DataClient {
   requestBatchConsent?(input: BatchRequestConsentInput): Promise<ApiResponse<BatchRequestConsentResult>>;
   respondConsent(id: string, decision: ConsentDecisionInput): Promise<ApiResponse<ConsentRecord>>;
   revokeConsent(id: string): Promise<ApiResponse<ConsentRecord>>;
-  accessSharedCredential(input: { credentialId: string }): Promise<ApiResponse<SharedAccessResult>>;
+  accessSharedCredential(input: { consentId: string; credentialId: string; requestingOrgId: string }): Promise<ApiResponse<SharedAccessResult>>;
   verifyCredential(input: VerifyInput): Promise<ApiResponse<VerificationCheck>>;
 
   listOrganizations(query?: OrganizationQuery): Promise<ApiResponse<PagedResult<OrganizationSummary>>>;

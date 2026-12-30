@@ -14,33 +14,6 @@ import { refreshFromCookie } from '@/lib/server/refresh-from-cookie';
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
-/**
- * Endpoints whose current backend behaviour is not safe to expose to the browser
- * until a deferred security fix is merged and verified. The refusal is enforced
- * here, server-side, so the UI gate is a courtesy and not the control.
- *
- * Keep `consents/share-access` gated pending endpoint-level security acceptance.
- */
-const SECURITY_BLOCKED_PATHS: Array<{ method: string; segments: string[]; code: string; reason: string }> = [
-  {
-    method: 'POST',
-    segments: ['consents', 'share-access'],
-    code: 'security_blocked',
-    reason:
-      'Shared-claims access is disabled until backend consent enforcement has been fixed and verified. No claim can be read through this endpoint.',
-  },
-];
-
-function securityBlock(path: string[], method: string): { code: string; reason: string } | null {
-  for (const blocked of SECURITY_BLOCKED_PATHS) {
-    if (blocked.method !== method || blocked.segments.length !== path.length) continue;
-    if (blocked.segments.every((segment, index) => segment === path[index])) {
-      return { code: blocked.code, reason: blocked.reason };
-    }
-  }
-  return null;
-}
-
 type RouteContext = { params: Promise<{ path: string[] }> };
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -79,13 +52,7 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
   }
 
   const { path } = await context.params;
-  const blocked = securityBlock(path.map((segment) => segment.toLowerCase()), method);
-  if (blocked) {
-    return NextResponse.json(
-      { success: false, error: blocked.reason, code: blocked.code, timestamp: timestamp() },
-      { status: 403 },
-    );
-  }
+  const isSharedAccess = method === 'POST' && path.map((segment) => segment.toLowerCase()).join('/') === 'consents/share-access';
   const target = `${backendBaseUrl()}/api/${path.map(encodeURIComponent).join('/')}${request.nextUrl.search}`;
 
   const headers = new Headers({ Accept: 'application/json', Authorization: `Bearer ${token}` });
@@ -93,6 +60,16 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
   if (contentType) headers.set('Content-Type', contentType);
 
   const body = method === 'GET' || method === 'HEAD' ? undefined : await request.text();
+  if (isSharedAccess) {
+    // An older backend rejects the new field, so mixed deployments fail closed.
+    const payload = await new Response(body).json().catch(() => null);
+    if (typeof payload?.consentId !== 'string' || !payload.consentId.trim()) {
+      return NextResponse.json(
+        { success: false, error: 'A selected consent is required.', timestamp: timestamp() },
+        { status: 400 },
+      );
+    }
+  }
 
   let upstream: Response;
   try {
@@ -135,7 +112,10 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
   const text = await upstream.text();
   const response = new NextResponse(text, {
     status: upstream.status,
-    headers: { 'content-type': upstream.headers.get('content-type') ?? 'application/json' },
+    headers: {
+      'content-type': upstream.headers.get('content-type') ?? 'application/json',
+      ...(isSharedAccess ? { 'cache-control': 'private, no-store' } : {}),
+    },
   });
 
   // Persist a rotated token pair so the next request starts from the new session.

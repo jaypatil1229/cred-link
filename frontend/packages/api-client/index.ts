@@ -717,33 +717,19 @@ export class CredLinkApiClient {
    */
   public async accessSharedCredential(payload: {
     consentId: string;
-    credentialId?: string;
+    credentialId: string;
+    requestingOrgId: string;
   }): Promise<ApiResponse<{
     consentId: string;
+    credentialId: string;
+    requestingOrgId: string;
     status: string;
     purpose: string;
     approvedClaims: string[];
-    sharedAt: string;
-    expiresAt: string | null;
-    disclosedClaims: Record<string, unknown>;
-    credentialSummary: {
-      id: string;
-      schemaType: string;
-      issuerDid: string;
-      issuerName?: string;
-      issuanceDate: string;
-      status: string;
-      ipfsHash?: string | null;
-      txHash?: string | null;
-    };
-    cryptographicProof: {
-      issuerDid: string;
-      type: string;
-      verificationMethod: string;
-      created: string;
-      verified: boolean;
-      tamperCheck: 'PASSED' | 'FAILED';
-    };
+    requestedClaims: string[];
+    sharedClaims: Record<string, unknown>;
+    grantedAt: string | null;
+    accessedAt: string;
   }>> {
     return this.request('/api/consents/share-access', {
       method: 'POST',
