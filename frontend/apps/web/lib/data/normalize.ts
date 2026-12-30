@@ -395,7 +395,7 @@ export function normalizeVerification(raw: Raw | null | undefined): Verification
   };
 }
 
-export function normalizeSharedAccess(raw: Raw, requestingOrgId: string): SharedAccessResult {
+export function normalizeSharedAccess(raw: Raw): SharedAccessResult {
   const source = raw ?? {};
   const sharedClaims = source.sharedClaims ?? source.shared_claims ?? {};
   const keys = Object.keys(sharedClaims);
@@ -403,12 +403,12 @@ export function normalizeSharedAccess(raw: Raw, requestingOrgId: string): Shared
     sharedClaims,
     consentId: str(source.consentId ?? source.consent_id),
     credentialId: str(source.credentialId ?? source.credential_id),
-    requestingOrgId,
-    requestedClaims: keys,
+    requestingOrgId: str(source.requestingOrgId ?? source.requesting_org_id),
+    requestedClaims: Array.isArray(source.requestedClaims) ? source.requestedClaims : [],
     approvedClaims: keys,
     purpose: str(source.purpose),
     status: 'GRANTED',
-    grantedAt: str(source.accessedAt ?? source.accessed_at ?? new Date().toISOString()),
+    grantedAt: str(source.grantedAt ?? source.granted_at),
   };
 }
 

@@ -5,19 +5,32 @@ import { createServer } from 'node:http';
 
 let exchanges = 0;
 let calls = 0;
-const backend = createServer((request, response) => {
+const backend = createServer(async (request, response) => {
   calls++;
+  const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
   response.setHeader('content-type', 'application/json');
-  if (request.url === '/api/health') {
+  if (pathname === '/api/health') {
     response.end(JSON.stringify({ status: 'ok', database: { status: 'connected' } }));
     return;
   }
-  if (request.url === '/api/auth/refresh') {
+  if (pathname === '/api/auth/refresh') {
     exchanges++;
     response.end(JSON.stringify({
       success: true,
       data: { session: { access_token: 'fresh', refresh_token: 'rotated', expires_at: Math.floor(Date.now() / 1000) + 3600 } },
     }));
+    return;
+  }
+  if (pathname === '/api/consents/share-access') {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    if (request.headers.authorization !== 'Bearer fresh' || body.consentId !== 'fixture-consent') {
+      response.statusCode = 403;
+      response.end(JSON.stringify({ success: false }));
+      return;
+    }
+    response.end(JSON.stringify({ success: true, data: { ...body, sharedClaims: { degree: 'Dummy degree' } } }));
     return;
   }
   if (request.headers.authorization !== 'Bearer fresh') response.statusCode = 401;
@@ -73,8 +86,7 @@ try {
   const before = calls;
   const headers = { cookie: 'cl_session=fresh; cl_csrf=synthetic', origin, 'x-csrf-token': 'synthetic' };
   const gate = await fetch(origin + '/api/proxy/consents/share-access', { method: 'POST', headers });
-  assert.equal(gate.status, 403);
-  assert.equal((await gate.json()).code, 'security_blocked');
+  assert.equal(gate.status, 400);
   const csrf = await fetch(origin + '/api/proxy/consents/batch-request', {
     method: 'POST',
     headers: { ...headers, 'x-csrf-token': 'invalid' },
@@ -82,7 +94,16 @@ try {
   assert.equal(csrf.status, 403);
   assert.equal(calls, before);
 
-  console.log('Edge production smoke passed: health, detail rewrites, protected routes, concurrent refresh, rotation, bootstrap, shared-claims guard and CSRF.');
+  const shared = await fetch(origin + '/api/proxy/consents/share-access', {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ consentId: 'fixture-consent', credentialId: 'fixture-credential', requestingOrgId: 'fixture-org' }),
+  });
+  assert.equal(shared.status, 200);
+  assert.equal(shared.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual((await shared.json()).data.sharedClaims, { degree: 'Dummy degree' });
+
+  console.log('Edge production smoke passed: health, detail rewrites, protected routes, concurrent refresh, rotation, bootstrap, consent-bound shared claims and CSRF.');
 } finally {
   app.kill();
   backend.close();

@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowLeft, BadgeCheck, Ban, Check, FileKey2, Fingerprint, Inbox, Lock, ScrollText, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeft, BadgeCheck, Ban, Check, FileKey2, Fingerprint, Inbox, ScrollText, ShieldCheck, X } from 'lucide-react';
 import Link from 'next/link';
 import { DetailRoute } from '@/components/portal/detail-route';
 import { useEffect, useMemo, useState } from 'react';
@@ -21,7 +21,7 @@ import { useQuery } from '@/lib/demo/use-query';
 import { DEMO_NOW } from '@/lib/data';
 import { consentStatusLabel, consentStatusTone, credentialStatusLabel, credentialStatusTone, formatDateTime, formatRelative } from '@/lib/format';
 import { claimEntries, claimLabel } from '@/lib/claims';
-import type { ApiResponse, ConsentRecord, CredentialRecord, SharedAccessResult, VerificationCheck } from '@/lib/types';
+import type { ConsentRecord, CredentialRecord, SharedAccessResult, VerificationCheck } from '@/lib/types';
 
 export default function VerificationDetailPage() {
   return <DetailRoute>{(id) => <Detail key={id} id={id} />}</DetailRoute>;
@@ -72,10 +72,11 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
   const client = useDataClient();
   const { actor, organization, mode } = useDemo();
   const toast = useToast();
+  const canDecide = consent.citizenId === actor?.userId;
 
   const credentialQuery = useQuery(
-    () => (consent.credentialId ? client.getCredential(consent.credentialId) : Promise.resolve({ success: false as const, error: 'no-credential', timestamp: '' })),
-    [consent.credentialId],
+    () => (canDecide && consent.credentialId ? client.getCredential(consent.credentialId) : Promise.resolve({ success: false as const, error: 'no-credential', timestamp: '' })),
+    [consent.credentialId, canDecide],
   );
   const credential = credentialQuery.state.status === 'ready' ? credentialQuery.state.data : null;
 
@@ -90,9 +91,8 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
     mode === 'live' &&
     consent.status === 'PENDING' &&
     Boolean(actor && (isRequester || isAdmin || !isCitizen) && actor.userId !== consent.citizenId);
-  const canDecide = consent.citizenId === actor?.userId;
   const canVerify = (isRequester || isAdmin) && consent.status === 'APPROVED' && Boolean(consent.credentialId);
-  const canReadClaimValues = consent.status === 'APPROVED' || Boolean(consent.consumedAt) || canDecide;
+  const canReadClaimValues = canDecide;
 
   const selectableKeys = useMemo(() => {
     const available = new Set(claimEntries(credential?.claims).map(({ key }) => key));
@@ -363,8 +363,8 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
             </Panel>
           ) : null}
 
-          {consent.status === 'APPROVED' && consent.credentialId && (isRequester || isAdmin) ? (
-            <SharedClaimsViewer consent={consent} mode={mode} />
+          {consent.status === 'APPROVED' && consent.credentialId && isRequester ? (
+            <SharedClaimsViewer consent={consent} credentialId={consent.credentialId} />
           ) : null}
 
           {consent.status === 'APPROVED' ? (
@@ -485,48 +485,16 @@ function ConsentWorkspace({ consent, onChanged }: { consent: ConsentRecord; onCh
   );
 }
 
-/**
- * Shared-claims viewer: what the requesting organization may read under this
- * approved consent.
- *
- * Live access is intentionally disabled: on the current backend an approved
- * consent with an empty approved-claims set returns every claim on the
- * credential (fail-open selective disclosure). The proxy route refuses
- * /consents/share-access server-side until security/p0-fixes is merged and
- * verified, so this panel shows the blocked state in live mode rather than
- * calling the endpoint. Demo mode exercises the same contract against
- * synthetic fixtures.
- */
-function SharedClaimsViewer({ consent, mode }: { consent: ConsentRecord; mode: 'live' | 'demo' }) {
+function SharedClaimsViewer({ consent, credentialId }: { consent: ConsentRecord; credentialId: string }) {
   const client = useDataClient();
-  const { actor } = useDemo();
-  const liveBlocked = mode === 'live';
-
   const query = useQuery<SharedAccessResult>(
-    () =>
-      liveBlocked
-        ? Promise.resolve<ApiResponse<SharedAccessResult>>({ success: false, error: 'security_blocked', timestamp: '' })
-        : client.accessSharedCredential({ credentialId: consent.credentialId ?? '' }),
-    [consent.id, consent.credentialId, liveBlocked],
+    () => client.accessSharedCredential({
+      consentId: consent.id,
+      credentialId,
+      requestingOrgId: consent.requestingOrgId,
+    }),
+    [consent.id, credentialId, consent.requestingOrgId],
   );
-
-  if (liveBlocked) {
-    return (
-      <BlockedPanel
-        icon={<Lock aria-hidden className="size-4" />}
-        title="Shared-claims viewer is disabled until consent enforcement is fixed"
-        description={
-          <>
-            This panel reads only the claims the citizen approved, through the selective-disclosure endpoint. On the
-            current backend an approved consent with no approved claims returns the full record, so the endpoint is
-            blocked server-side until <span className="mono-value">security/p0-fixes</span> is merged and verified. No
-            claim value is requested or shown here.
-          </>
-        }
-        rule="POST /api/consents/share-access is refused at the same-origin proxy before it reaches the backend."
-      />
-    );
-  }
 
   if (query.state.status === 'loading') {
     return (
@@ -555,11 +523,7 @@ function SharedClaimsViewer({ consent, mode }: { consent: ConsentRecord; mode: '
     <Panel className="overflow-hidden">
       <PanelHeader
         title="Shared claims"
-        description={
-          actor
-            ? `${granted.approvedClaims.length} of ${granted.requestedClaims.length} requested claims are released to ${granted.requestingOrgId === actor.organizationId ? 'your organization' : 'the requester'}.`
-            : 'Claims released under the approved consent.'
-        }
+        description={`Claims released to your organization under this approval (${granted.approvedClaims.length}).`}
       />
       <ClaimsTable claims={granted.sharedClaims} selected={new Set(granted.approvedClaims)} />
       <div className="border-t border-line-200 px-5 py-3">

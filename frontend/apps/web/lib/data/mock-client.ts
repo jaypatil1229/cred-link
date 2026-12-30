@@ -795,25 +795,37 @@ export function createMockDataClient(actor: ActorContext | null): DataClient {
       return ok(hydrateConsent(record), 'Access withdrawn. The requester can no longer verify with this consent.');
     },
 
-    async accessSharedCredential(input: { credentialId: string }) {
+    async accessSharedCredential(input) {
       await sleep(LATENCY.detail);
       if (!actor) return unauthenticated<SharedAccessResult>();
       const credential = store.credentials.find((item) => item.id === input.credentialId);
       if (!credential) return notFound<SharedAccessResult>('Credential');
+      if (evaluateLifecycle(credential, DEMO_NOW).status !== 'VALID') {
+        return forbidden<SharedAccessResult>('The credential is inactive.');
+      }
       const consent = store.consents.find(
         (item) =>
+          item.id === input.consentId &&
           item.credentialId === credential.id &&
+          item.requestingOrgId === input.requestingOrgId &&
           item.requestingOrgId === actor.organizationId &&
-          item.status === 'APPROVED',
+          item.status === 'APPROVED' &&
+          (!item.expiresAt || Date.parse(item.expiresAt) > DEMO_NOW.getTime()),
       );
       if (!consent) return forbidden<SharedAccessResult>('No usable consent covers this credential for your organization.');
+      const approved = consent.approvedClaims.filter((key) =>
+        key !== 'all' && key !== 'id' && !key.startsWith('_') &&
+        (consent.requestedClaims.includes(key) || consent.requestedClaims.includes('all')),
+      );
+      const sharedClaims = pickClaims(credential, approved);
+      if (!Object.keys(sharedClaims).length) return forbidden<SharedAccessResult>('The consent covers no available claims.');
       return ok<SharedAccessResult>({
-        sharedClaims: pickClaims(credential, consent.approvedClaims),
+        sharedClaims,
         consentId: consent.id,
         credentialId: credential.id,
         requestingOrgId: consent.requestingOrgId,
         requestedClaims: consent.requestedClaims,
-        approvedClaims: consent.approvedClaims,
+        approvedClaims: Object.keys(sharedClaims),
         purpose: consent.purpose,
         status: 'GRANTED',
         grantedAt: consent.grantedAt ?? DEMO_NOW.toISOString(),

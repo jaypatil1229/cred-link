@@ -12,7 +12,7 @@ let cachedIssuerOrg: any = null;
  * 3. Executes an in-memory ephemeral canary signing & verification sanity check.
  * 4. Idempotently registers the NIT organization and Trust Registry record in Supabase.
  */
-export async function initIssuerAgent() {
+export async function initIssuerAgent({ syncDatabase = process.env.ISSUER_DB_SYNC !== 'off' } = {}) {
   console.log('[Veramo] Initializing persistent NIT Issuer identity...');
 
   // Phase 1: Explicitly import private key into Veramo KMS / KeyManager
@@ -65,9 +65,10 @@ export async function initIssuerAgent() {
 
   // Phase 4: Idempotent Database registration for National Institute of Technology.
   // Set ISSUER_DB_SYNC=off for local runs against a shared database so startup never
-  // rewrites the live organization or trust-registry rows. Default behaviour unchanged.
-  if (process.env.ISSUER_DB_SYNC === 'off') {
-    console.log('[Veramo] ISSUER_DB_SYNC=off — skipping organization/trust registry writes.');
+  // rewrites the live organization or trust-registry rows. The server also disables
+  // synchronization unconditionally so deployments cannot change existing accreditation.
+  if (!syncDatabase || process.env.ISSUER_DB_SYNC === 'off') {
+    console.log('[Veramo] Startup issuer database synchronization skipped.');
     return { did: env.ISSUER_DID, organization: null };
   }
 

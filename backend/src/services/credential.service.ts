@@ -325,7 +325,8 @@ export class CredentialService {
             `issuer_org_id.in.(${userOrgIds.join(',')})`,
           ];
           if (consentedCredIds.length > 0) {
-            allowedConditions.push(`id.in.(${consentedCredIds.join(',')})`);
+            const now = new Date().toISOString();
+            allowedConditions.push(`and(id.in.(${consentedCredIds.join(',')}),status.eq.VALID,or(expiration_date.is.null,expiration_date.gt.${now}))`);
           }
 
           queryBuilder = queryBuilder.or(allowedConditions.join(','));
@@ -461,6 +462,10 @@ export class CredentialService {
         .maybeSingle();
 
       if (!member) {
+        if (cred.status !== 'VALID' || (cred.expiration_date && !(Date.parse(cred.expiration_date) > Date.now()))) {
+          throw new AppError('Consent does not permit access to an inactive credential.', 403);
+        }
+
         const { data: actorMemberships } = await supabaseAdmin
           .from('organization_members')
           .select('organization_id')
