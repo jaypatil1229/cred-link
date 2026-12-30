@@ -52,8 +52,9 @@ export async function enablePush(): Promise<PushStatus> {
     }
     if (status !== 'granted') return 'denied';
 
-    const projectId =
-      Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+    const configuredProjectId = Constants.expoConfig?.extra?.eas?.projectId;
+    const projectId = (typeof configuredProjectId === 'string' && configuredProjectId.trim()) ||
+      Constants.easConfig?.projectId?.trim();
     if (!projectId) {
       console.warn('[push] No EAS projectId. Run `eas init` and put it in app.json extra.eas.projectId');
       return 'error';
